@@ -1,0 +1,44 @@
+
+# Android Studio / IntelliJ
+*.iml
+/.idea/caches/
+/.idea/libraries/
+/.idea/modules.xml
+/.idea/workspace.xml
+/.idea/navEditor.xml
+/.idea/assetWizardSettings.xml
+
+# Gradle
+.gradle/
+**/build/
+
+# Local SDK settings
+local.properties
+
+# OS files
+.DS_Store
+
+# Build and temporary files
+/captures/
+.externalNativeBuild/
+.cxx/
+
+# Generated APK / AAB files
+*.apk
+*.aab
+
+# Signing keys
+*.jks
+*.keystore
+
+.gradle/
+.kotlin/
+.idea/
+**/build/
+local.properties
+*.iml
+
+__pycache__/
+*.pyc
+.venv/
+venv/
