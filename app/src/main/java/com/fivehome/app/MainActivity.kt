@@ -23,7 +23,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -37,7 +36,9 @@ private val Teal = Color(0xFF00AAA5)
 private val Navy = Color(0xFF12365B)
 private val Background = Color(0xFFF5FAFA)
 
-private const val SERVER_URL = "ws://192.168.45.214:8765"
+// 서버를 실제로 실행하는 PC의 IP로 변경하세요.
+private const val SERVER_URL = "ws://192.168.55.164:8765/"
+private const val RESPONSE_TIMEOUT_MS = 20_000L
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -69,6 +70,8 @@ fun FiveHomeScreen() {
 
     var running by remember { mutableStateOf(false) }
     var connected by remember { mutableStateOf(false) }
+    var boardConnected by remember { mutableStateOf<Boolean?>(null) }
+    var webConnected by remember { mutableStateOf<Boolean?>(null) }
     var connectionText by remember {
         mutableStateOf("서버 연결 중")
     }
@@ -76,7 +79,30 @@ fun FiveHomeScreen() {
     var activeRequestId by remember { mutableStateOf<String?>(null) }
     var reconnectKey by remember { mutableStateOf(0) }
 
-    val scope = rememberCoroutineScope()
+    // 현재 화면은 한 번에 한 요청을 처리합니다.
+    // 종료한 요청의 중복·지연 메시지가 다음 요청 화면을 덮지 않게 합니다.
+    val finishedRequestIds = remember { linkedSetOf<String>() }
+
+    fun rememberFinishedRequest(requestId: String) {
+        finishedRequestIds.add(requestId)
+        if (finishedRequestIds.size > 100) {
+            finishedRequestIds.remove(finishedRequestIds.first())
+        }
+    }
+
+    // 버튼 요청과 보드에서 시작한 요청에 같은 대기 제한을 적용합니다.
+    LaunchedEffect(activeRequestId, reconnectKey) {
+        val requestId = activeRequestId ?: return@LaunchedEffect
+        delay(RESPONSE_TIMEOUT_MS)
+
+        if (activeRequestId == requestId && running) {
+            rememberFinishedRequest(requestId)
+            activeRequestId = null
+            running = false
+            status = "응답 시간 초과"
+            aiResponse = "최종 결과를 기다리는 시간이 초과됐어요. 실제 실행 여부를 확인해 주세요."
+        }
+    }
 
     DisposableEffect(reconnectKey) {
         val mainHandler = Handler(Looper.getMainLooper())
@@ -90,14 +116,20 @@ fun FiveHomeScreen() {
 
         fun connectionLost(message: String) {
             connected = false
+            boardConnected = null
+            webConnected = null
             connectionText = "서버 연결 끊김"
             status = "연결 확인 필요"
             aiResponse = message
+            activeRequestId?.let { rememberFinishedRequest(it) }
             running = false
             activeRequestId = null
         }
 
         connected = false
+        boardConnected = null
+        webConnected = null
+        activeRequestId?.let { rememberFinishedRequest(it) }
         connectionText = "서버 연결 중"
         status = "연결 중"
         running = false
@@ -115,9 +147,9 @@ fun FiveHomeScreen() {
             ) {
                 updateUi {
                     connected = true
-                    connectionText = "테스트 서버 연결됨"
+                    connectionText = "서버 연결됨"
                     status = "대기 중"
-                    aiResponse = "서버 테스트 시작을 눌러주세요."
+                    aiResponse = "보드 명령을 기다리고 있어요. 테스트 요청도 보낼 수 있어요."
                 }
             }
 
@@ -128,14 +160,26 @@ fun FiveHomeScreen() {
                 try {
                     val data = JSONObject(text)
 
-                    if (data.optString("type") != "command_update") {
-                        return
+                    // 연결 상태에는 request_id가 없으므로 먼저 처리합니다.
+                    when (data.optString("type")) {
+                        "connection_update" -> {
+                            val board = data.opt("board_connected") as? Boolean
+                            val web = data.opt("web_connected") as? Boolean
+                            updateUi {
+                                if (board != null) boardConnected = board
+                                if (web != null) webConnected = web
+                            }
+                            return
+                        }
+                        "command_update" -> Unit
+                        else -> return
                     }
 
                     val requestId = data.getString("request_id")
+                    if (requestId.isBlank()) return
                     val serverStatus = data.getString("status")
-                    val recognizedText = data.getString("recognized_text")
-                    val message = data.getString("message")
+                    val recognizedText = data.optString("recognized_text", "")
+                    val message = data.optString("message", "")
 
                     val statusLabel = when (serverStatus) {
                         "listening" -> "듣는 중"
@@ -145,30 +189,38 @@ fun FiveHomeScreen() {
                         "failed" -> "실행 실패"
                         else -> return
                     }
+                    val terminal = serverStatus == "completed" || serverStatus == "failed"
 
                     updateUi {
-                        if (requestId == activeRequestId) {
-                            status = statusLabel
-                            query = recognizedText.ifBlank {
-                                "음성을 기다리고 있어요."
-                            }
-                            aiResponse = message
+                        if (requestId in finishedRequestIds) return@updateUi
 
-                            if (
-                                serverStatus == "completed" ||
-                                serverStatus == "failed"
-                            ) {
-                                running = false
-                                activeRequestId = null
-                            }
+                        // 처리 중인 요청이 있다면 해당 요청의 응답만 반영합니다.
+                        if (activeRequestId != null && activeRequestId != requestId) {
+                            return@updateUi
+                        }
+
+                        val newRequest = activeRequestId == null
+                        if (newRequest) {
+                            activeRequestId = requestId
+                            query = "인식된 문장을 기다리고 있어요."
+                        }
+
+                        status = statusLabel
+                        // 뒤 단계에서 빈 문장이 와도 앞에서 받은 인식 문장을 유지합니다.
+                        if (recognizedText.isNotBlank()) query = recognizedText
+                        aiResponse = message.ifBlank { statusLabel }
+                        running = !terminal
+
+                        if (terminal) {
+                            rememberFinishedRequest(requestId)
+                            activeRequestId = null
                         }
                     }
                 } catch (_: Exception) {
                     updateUi {
-                        status = "데이터 확인 필요"
+                        // 잘못된 메시지 하나가 현재 요청을 종료시키지 않게 합니다.
+                        if (!running) status = "데이터 확인 필요"
                         aiResponse = "서버에서 받은 JSON 형식을 확인해 주세요."
-                        running = false
-                        activeRequestId = null
                     }
                 }
             }
@@ -265,6 +317,15 @@ fun FiveHomeScreen() {
                 fontWeight = FontWeight.Bold
             )
 
+            Text(
+                text = "보드: ${deviceConnectionLabel(connected, boardConnected)}  |  " +
+                        "웹: ${deviceConnectionLabel(connected, webConnected)}",
+                modifier = Modifier.padding(top = 8.dp),
+                color = Color(0xFF6B8295),
+                fontSize = 13.sp,
+                textAlign = TextAlign.Center
+            )
+
             Spacer(modifier = Modifier.height(20.dp))
 
             Box(
@@ -354,26 +415,15 @@ fun FiveHomeScreen() {
                     val sent = socket?.send(request) == true
 
                     if (!sent) {
+                        rememberFinishedRequest(requestId)
+                        boardConnected = null
+                        webConnected = null
                         activeRequestId = null
                         running = false
                         connected = false
                         connectionText = "재연결 필요"
                         status = "전송 실패"
                         aiResponse = "서버를 다시 연결해 주세요."
-                    } else {
-                        scope.launch {
-                            delay(20_000)
-
-                            if (
-                                activeRequestId == requestId &&
-                                running
-                            ) {
-                                activeRequestId = null
-                                running = false
-                                status = "응답 시간 초과"
-                                aiResponse = "서버 응답을 받지 못했어요."
-                            }
-                        }
                     }
                 },
                 enabled = connected && !running,
@@ -387,7 +437,7 @@ fun FiveHomeScreen() {
                 )
             ) {
                 Text(
-                    text = if (running) "처리 중…" else "서버 테스트 시작",
+                    text = if (running) "처리 중…" else "테스트 명령 보내기",
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Bold
                 )
@@ -402,7 +452,7 @@ fun FiveHomeScreen() {
             }
 
             Text(
-                text = "서버 테스트 데이터입니다.\n실제 녹음·기기 제어는 수행하지 않습니다.",
+                text = "보드 명령은 서버에서 수신하면 자동으로 표시됩니다.\n버튼은 서버에 테스트 요청을 보냅니다.",
                 modifier = Modifier.padding(top = 12.dp),
                 color = Color(0xFF6B8295),
                 fontSize = 12.sp,
@@ -432,5 +482,14 @@ private fun ResultSection(
             color = Navy,
             fontSize = 18.sp
         )
+    }
+}
+
+private fun deviceConnectionLabel(serverConnected: Boolean, deviceConnected: Boolean?): String {
+    if (!serverConnected) return "확인 불가"
+    return when (deviceConnected) {
+        true -> "연결됨"
+        false -> "연결 끊김"
+        null -> "확인 중"
     }
 }
