@@ -36,6 +36,7 @@ class MainActivity : Activity() {
     private lateinit var recordButton: Button
     private lateinit var sttButton: Button
     private lateinit var vadButton: Button
+    private lateinit var vadSttButton: Button
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -69,6 +70,11 @@ class MainActivity : Activity() {
         root.addView(recordButton)
         root.addView(sttButton)
         root.addView(vadButton)
+        vadSttButton = Button(this).apply {
+            text = "보드 VAD → STT 통합 테스트"
+            setOnClickListener { runVadStt() }
+        }
+        root.addView(vadSttButton)
         setContentView(root)
 
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -226,6 +232,29 @@ class MainActivity : Activity() {
                     appendLine("파일: ${wavFile.absolutePath}")
                 }
                 recordButton.isEnabled = true
+            }
+        }
+    }
+
+    private fun runVadStt() {
+        recordButton.isEnabled = false
+        sttButton.isEnabled = false
+        vadButton.isEnabled = false
+        vadSttButton.isEnabled = false
+        statusText.text = "QCS 보드에서 VAD → STT 통합 실행 중..."
+
+        thread {
+            val message = try {
+                BoardSenseVoice.recognizeVadSegments(File(getExternalFilesDir(null), "stt"))
+            } catch (error: Throwable) {
+                "VAD → STT 실행 실패: ${error.javaClass.simpleName}\n${error.message}"
+            }
+            runOnUiThread {
+                statusText.text = message
+                recordButton.isEnabled = true
+                sttButton.isEnabled = true
+                vadButton.isEnabled = true
+                vadSttButton.isEnabled = true
             }
         }
     }
