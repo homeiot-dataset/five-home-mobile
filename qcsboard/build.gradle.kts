@@ -22,4 +22,5 @@ android {
 
 dependencies {
     implementation(libs.androidx.core.ktx)
+    implementation(files("libs/sherpa-onnx-2.0.1.aar"))
 }
