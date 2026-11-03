@@ -24,3 +24,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "FiveHome"
 include(":app")
+include(":qcsboard")
