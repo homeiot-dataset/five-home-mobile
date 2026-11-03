@@ -61,16 +61,91 @@ object BoardSenseVoice {
     }
 
     fun detectSpeech(directory: File): String {
+        val audio = testAudioFile(directory)
+        val (sampleRate, samples) = readWav(audio)
+        val segments = findSpeechSegments(directory, sampleRate, samples)
+
+        return buildString {
+            appendLine("Silero VAD 검사 완료")
+            appendLine("파일: ${audio.name}")
+            appendLine("입력: ${samples.size}샘플 / ${sampleRate}Hz")
+            appendLine("음성 구간: ${segments.size}개")
+            appendLine("총 음성 길이: %.2f초".format(segments.sumOf { it.second.size }.toDouble() / sampleRate))
+            segments.forEachIndexed { index, segment ->
+                val startSec = segment.first.toDouble() / sampleRate
+                val endSec = (segment.first + segment.second.size).toDouble() / sampleRate
+                appendLine("${index + 1}번 구간: %.2f ~ %.2f초".format(startSec, endSec))
+            }
+        }
+    }
+
+    fun recognizeVadSegments(directory: File): String {
+        val model = File(directory, "model.int8.onnx")
+        val tokens = File(directory, "tokens.txt")
+        require(model.isFile && model.length() > 1_000_000L) { "SenseVoice 모델이 없습니다." }
+        require(tokens.isFile && tokens.length() > 0L) { "SenseVoice 토큰 파일이 없습니다." }
+
+        val audio = testAudioFile(directory)
+        val (sampleRate, samples) = readWav(audio)
+        val segments = findSpeechSegments(directory, sampleRate, samples)
+        if (segments.isEmpty()) return "VAD → STT 완료\n음성 구간이 감지되지 않았습니다."
+
+        val recognizer = OfflineRecognizer(
+            config = OfflineRecognizerConfig(
+                modelConfig = OfflineModelConfig(
+                    senseVoice = OfflineSenseVoiceModelConfig(
+                        model = model.absolutePath,
+                        language = "ko",
+                        useInverseTextNormalization = true
+                    ),
+                    tokens = tokens.absolutePath,
+                    numThreads = 2
+                )
+            )
+        )
+
+        try {
+            return buildString {
+                appendLine("QCS 보드 VAD → STT 완료")
+                appendLine("파일: ${audio.name}")
+                appendLine("감지된 음성 구간: ${segments.size}개")
+                segments.forEachIndexed { index, (start, segmentSamples) ->
+                    val stream = recognizer.createStream()
+                    try {
+                        stream.acceptWaveform(segmentSamples, sampleRate)
+                        recognizer.decode(stream)
+                        val result = recognizer.getResult(stream)
+                        val startSec = start.toDouble() / sampleRate
+                        val endSec = (start + segmentSamples.size).toDouble() / sampleRate
+                        appendLine("${index + 1}번 (%.2f~%.2f초): ${result.text}".format(startSec, endSec))
+                    } finally {
+                        stream.release()
+                    }
+                }
+            }
+        } finally {
+            recognizer.release()
+        }
+    }
+
+    private fun testAudioFile(directory: File): File {
+        val audio48 = File(directory, "test48k.wav")
+        val audio = if (audio48.isFile) audio48 else File(directory, "test.wav")
+        require(audio.isFile && audio.length() > 44L) {
+            "테스트 음성 파일이 없습니다: ${audio.absolutePath}"
+        }
+        return audio
+    }
+
+    private fun findSpeechSegments(
+        directory: File,
+        sampleRate: Int,
+        samples: FloatArray
+    ): List<Pair<Int, FloatArray>> {
         val model = File(directory, "silero_vad.onnx")
         require(model.isFile && model.length() > 100_000L) {
             "Silero VAD 모델이 없습니다: ${model.absolutePath}"
         }
-
-        val audio48 = File(directory, "test48k.wav")
-        val audio = if (audio48.isFile) audio48 else File(directory, "test.wav")
-        require(audio.isFile) { "테스트 음성 파일이 없습니다." }
-        val (sampleRate, samples) = readWav(audio)
-
         val config = VadModelConfig(
             sileroVadModelConfig = SileroVadModelConfig(
                 model = model.absolutePath,
@@ -95,27 +170,13 @@ object BoardSenseVoice {
             }
             vad.flush()
 
-            val speechSegments = mutableListOf<String>()
-            var totalSpeechSamples = 0
+            val segments = mutableListOf<Pair<Int, FloatArray>>()
             while (!vad.empty()) {
                 val segment = vad.front()
-                val startSec = segment.start.toDouble() / sampleRate
-                val endSec = (segment.start + segment.samples.size).toDouble() / sampleRate
-                totalSpeechSamples += segment.samples.size
-                speechSegments.add("%.2f ~ %.2f초".format(startSec, endSec))
+                segments.add(segment.start to segment.samples.copyOf())
                 vad.pop()
             }
-
-            return buildString {
-                appendLine("Silero VAD 검사 완료")
-                appendLine("파일: ${audio.name}")
-                appendLine("입력: ${samples.size}샘플 / ${sampleRate}Hz")
-                appendLine("음성 구간: ${speechSegments.size}개")
-                appendLine("총 음성 길이: %.2f초".format(totalSpeechSamples.toDouble() / sampleRate))
-                speechSegments.forEachIndexed { index, segment ->
-                    appendLine("${index + 1}번 구간: $segment")
-                }
-            }
+            return segments
         } finally {
             vad.release()
         }
