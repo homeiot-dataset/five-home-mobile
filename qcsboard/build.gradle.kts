@@ -4,7 +4,7 @@ plugins {
 
 android {
     namespace = "com.fivehome.qcsboard"
-    compileSdk = 37
+    compileSdk = 34
 
     defaultConfig {
         applicationId = "com.fivehome.qcsboard"
