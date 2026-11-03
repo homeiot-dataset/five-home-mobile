@@ -173,7 +173,7 @@ object BoardSenseVoice {
             val segments = mutableListOf<Pair<Int, FloatArray>>()
             while (!vad.empty()) {
                 val segment = vad.front()
-                segments.add(segment.start to segment.samples.copyOf())
+                segments.add(segment.start.toInt() to segment.samples.copyOf())
                 vad.pop()
             }
             return segments
