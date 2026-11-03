@@ -4,6 +4,9 @@ import com.k2fsa.sherpa.onnx.OfflineModelConfig
 import com.k2fsa.sherpa.onnx.OfflineRecognizer
 import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
 import com.k2fsa.sherpa.onnx.OfflineSenseVoiceModelConfig
+import com.k2fsa.sherpa.onnx.SileroVadModelConfig
+import com.k2fsa.sherpa.onnx.Vad
+import com.k2fsa.sherpa.onnx.VadModelConfig
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -54,6 +57,67 @@ object BoardSenseVoice {
             }
         } finally {
             recognizer.release()
+        }
+    }
+
+    fun detectSpeech(directory: File): String {
+        val model = File(directory, "silero_vad.onnx")
+        require(model.isFile && model.length() > 100_000L) {
+            "Silero VAD 모델이 없습니다: ${model.absolutePath}"
+        }
+
+        val audio48 = File(directory, "test48k.wav")
+        val audio = if (audio48.isFile) audio48 else File(directory, "test.wav")
+        require(audio.isFile) { "테스트 음성 파일이 없습니다." }
+        val (sampleRate, samples) = readWav(audio)
+
+        val config = VadModelConfig(
+            sileroVadModelConfig = SileroVadModelConfig(
+                model = model.absolutePath,
+                threshold = 0.5f,
+                minSilenceDuration = 0.4f,
+                minSpeechDuration = 0.25f,
+                windowSize = 512
+            ),
+            sampleRate = sampleRate,
+            numThreads = 1,
+            provider = "cpu"
+        )
+
+        val vad = Vad(config = config)
+        try {
+            val window = 512
+            for (offset in samples.indices step window) {
+                val end = minOf(offset + window, samples.size)
+                val part = FloatArray(window)
+                samples.copyInto(part, destinationOffset = 0, startIndex = offset, endIndex = end)
+                vad.acceptWaveform(part)
+            }
+            vad.flush()
+
+            val speechSegments = mutableListOf<String>()
+            var totalSpeechSamples = 0
+            while (!vad.empty()) {
+                val segment = vad.front()
+                val startSec = segment.start.toDouble() / sampleRate
+                val endSec = (segment.start + segment.samples.size).toDouble() / sampleRate
+                totalSpeechSamples += segment.samples.size
+                speechSegments.add("%.2f ~ %.2f초".format(startSec, endSec))
+                vad.pop()
+            }
+
+            return buildString {
+                appendLine("Silero VAD 검사 완료")
+                appendLine("파일: ${audio.name}")
+                appendLine("입력: ${samples.size}샘플 / ${sampleRate}Hz")
+                appendLine("음성 구간: ${speechSegments.size}개")
+                appendLine("총 음성 길이: %.2f초".format(totalSpeechSamples.toDouble() / sampleRate))
+                speechSegments.forEachIndexed { index, segment ->
+                    appendLine("${index + 1}번 구간: $segment")
+                }
+            }
+        } finally {
+            vad.release()
         }
     }
 
