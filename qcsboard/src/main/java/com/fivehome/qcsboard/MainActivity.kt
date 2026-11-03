@@ -34,6 +34,7 @@ class MainActivity : Activity() {
 
     private lateinit var statusText: TextView
     private lateinit var recordButton: Button
+    private lateinit var sttButton: Button
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -53,8 +54,14 @@ class MainActivity : Activity() {
             setOnClickListener { startRecordingTest() }
         }
 
+        sttButton = Button(this).apply {
+            text = "보드 SenseVoice STT 실행"
+            setOnClickListener { runBoardStt() }
+        }
+
         root.addView(statusText)
         root.addView(recordButton)
+        root.addView(sttButton)
         setContentView(root)
 
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -212,6 +219,26 @@ class MainActivity : Activity() {
                     appendLine("파일: ${wavFile.absolutePath}")
                 }
                 recordButton.isEnabled = true
+            }
+        }
+    }
+
+    private fun runBoardStt() {
+        recordButton.isEnabled = false
+        sttButton.isEnabled = false
+        statusText.text = "QCS 보드에서 SenseVoice 실행 중...\n녹음한 WAV 파일을 분석합니다."
+
+        thread {
+            val message = try {
+                val directory = File(getExternalFilesDir(null), "stt")
+                BoardSenseVoice.recognize(directory)
+            } catch (error: Throwable) {
+                "보드 STT 실행 실패: ${error.javaClass.simpleName}\n${error.message}"
+            }
+            runOnUiThread {
+                statusText.text = message
+                recordButton.isEnabled = true
+                sttButton.isEnabled = true
             }
         }
     }
