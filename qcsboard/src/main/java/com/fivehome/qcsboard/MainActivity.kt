@@ -35,6 +35,7 @@ class MainActivity : Activity() {
     private lateinit var statusText: TextView
     private lateinit var recordButton: Button
     private lateinit var sttButton: Button
+    private lateinit var vadButton: Button
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -59,9 +60,15 @@ class MainActivity : Activity() {
             setOnClickListener { runBoardStt() }
         }
 
+        vadButton = Button(this).apply {
+            text = "보드 SILERO VAD 검사"
+            setOnClickListener { runBoardVad() }
+        }
+
         root.addView(statusText)
         root.addView(recordButton)
         root.addView(sttButton)
+        root.addView(vadButton)
         setContentView(root)
 
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -219,6 +226,28 @@ class MainActivity : Activity() {
                     appendLine("파일: ${wavFile.absolutePath}")
                 }
                 recordButton.isEnabled = true
+            }
+        }
+    }
+
+    private fun runBoardVad() {
+        recordButton.isEnabled = false
+        sttButton.isEnabled = false
+        vadButton.isEnabled = false
+        statusText.text = "QCS 보드에서 Silero VAD 검사 중..."
+
+        thread {
+            val message = try {
+                val directory = File(getExternalFilesDir(null), "stt")
+                BoardSenseVoice.detectSpeech(directory)
+            } catch (error: Throwable) {
+                "VAD 검사 실패: ${error.javaClass.simpleName}\n${error.message}"
+            }
+            runOnUiThread {
+                statusText.text = message
+                recordButton.isEnabled = true
+                sttButton.isEnabled = true
+                vadButton.isEnabled = true
             }
         }
     }
