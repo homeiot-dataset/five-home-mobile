@@ -3,6 +3,8 @@ package com.fivehome.qcsboard
 import android.Manifest
 import android.app.Activity
 import android.content.pm.PackageManager
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
@@ -26,6 +28,8 @@ class MainActivity : Activity() {
         private const val CHANNEL_CONFIG = AudioFormat.CHANNEL_IN_MONO
         private const val AUDIO_FORMAT = AudioFormat.ENCODING_PCM_16BIT
         private const val RECORD_SECONDS = 5
+        private const val CHUNK_SAMPLES = 960
+        private const val TIMEOUT_MS = 8000L
     }
 
     private lateinit var statusText: TextView
@@ -87,8 +91,19 @@ class MainActivity : Activity() {
             return
         }
 
+        val manager = getSystemService(AudioManager::class.java)
+        val usb = manager.getDevices(AudioManager.GET_DEVICES_INPUTS).firstOrNull {
+            it.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+                it.type == AudioDeviceInfo.TYPE_USB_DEVICE ||
+                it.type == AudioDeviceInfo.TYPE_USB_ACCESSORY
+        }
+        if (usb == null) {
+            statusText.text = "USB 입력 장치를 찾을 수 없습니다."
+            return
+        }
+
         recordButton.isEnabled = false
-        statusText.text = "48kHz Mono PCM16으로 5초 녹음 중...\n마이크에 말해주세요."
+        statusText.text = "USB 마이크: ${usb.productName}\n48kHz 녹음 중..."
 
         thread {
             val minBufferBytes = AudioRecord.getMinBufferSize(
@@ -122,23 +137,31 @@ class MainActivity : Activity() {
                 return@thread
             }
 
+            val routed = recorder.setPreferredDevice(usb)
             val targetSamples = SAMPLE_RATE * RECORD_SECONDS
             val samples = ShortArray(targetSamples)
+            val chunk = ShortArray(CHUNK_SAMPLES)
             var offset = 0
+            var emptyReads = 0
 
             try {
                 recorder.startRecording()
+                val deadline = System.currentTimeMillis() + TIMEOUT_MS
 
-                while (offset < targetSamples) {
+                while (offset < targetSamples && System.currentTimeMillis() < deadline) {
                     val read = recorder.read(
-                        samples,
-                        offset,
-                        targetSamples - offset,
-                        AudioRecord.READ_BLOCKING
+                        chunk,
+                        0,
+                        minOf(CHUNK_SAMPLES, targetSamples - offset),
+                        AudioRecord.READ_NON_BLOCKING
                     )
 
                     if (read > 0) {
+                        chunk.copyInto(samples, offset, 0, read)
                         offset += read
+                    } else if (read == 0) {
+                        emptyReads++
+                        Thread.sleep(5)
                     } else {
                         throw IllegalStateException("AudioRecord.read 실패: $read")
                     }
@@ -175,7 +198,10 @@ class MainActivity : Activity() {
 
             runOnUiThread {
                 statusText.text = buildString {
-                    appendLine("녹음 완료")
+                    appendLine(if (offset == targetSamples) "녹음 완료" else "시간 초과: 부분 녹음")
+                    appendLine("USB 장치: ${usb.productName}")
+                    appendLine("USB 선택: $routed")
+                    appendLine("빈 읽기 횟수: $emptyReads")
                     appendLine("샘플레이트: ${SAMPLE_RATE}Hz")
                     appendLine("채널: Mono")
                     appendLine("PCM: 16bit")
