@@ -7,12 +7,16 @@ import com.k2fsa.sherpa.onnx.OfflineSenseVoiceModelConfig
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 object BoardSenseVoice {
     fun recognize(directory: File): String {
         val model = File(directory, "model.int8.onnx")
         val tokens = File(directory, "tokens.txt")
-        val audio = File(directory, "test.wav")
+        val audio48 = File(directory, "test48k.wav")
+        val audio = if (audio48.isFile) audio48 else File(directory, "test.wav")
 
         require(model.isFile && model.length() > 1_000_000L) {
             "SenseVoice 모델이 없습니다: ${model.absolutePath}"
@@ -21,7 +25,7 @@ object BoardSenseVoice {
             "tokens.txt가 없습니다: ${tokens.absolutePath}"
         }
         require(audio.isFile && audio.length() > 44L) {
-            "test.wav가 없습니다: ${audio.absolutePath}"
+            "음성 WAV 파일이 없습니다: ${audio.absolutePath}"
         }
 
         val (sampleRate, samples) = readWav(audio)
@@ -44,7 +48,7 @@ object BoardSenseVoice {
                 stream.acceptWaveform(samples, sampleRate)
                 recognizer.decode(stream)
                 val result = recognizer.getResult(stream)
-                return "인식 결과: ${result.text}\n언어: ${result.lang}\n음성: ${samples.size}샘플 / ${sampleRate}Hz"
+                return "인식 결과: ${result.text}\n언어: ${result.lang}\n입력 파일: ${audio.name}\n음성: ${samples.size}샘플 / ${sampleRate}Hz"
             } finally {
                 stream.release()
             }
@@ -96,8 +100,8 @@ object BoardSenseVoice {
             offset = start + length + (length % 2)
         }
 
-        require(format == 1 && channels == 1 && bits == 16 && sampleRate == 16000) {
-            "16kHz/mono/PCM16 WAV만 지원합니다. format=$format channels=$channels bits=$bits rate=$sampleRate"
+        require(format == 1 && channels == 1 && bits == 16 && (sampleRate == 16000 || sampleRate == 48000)) {
+            "16/48kHz mono PCM16 WAV만 지원합니다. format=$format channels=$channels bits=$bits rate=$sampleRate"
         }
         require(dataOffset >= 0 && dataBytes > 0 && dataBytes % 2 == 0) {
             "WAV 음성 데이터가 없습니다."
@@ -106,6 +110,32 @@ object BoardSenseVoice {
         val samples = FloatArray(dataBytes / 2) { index ->
             buffer.getShort(dataOffset + index * 2) / 32768.0f
         }
-        return sampleRate to samples
+        return 16000 to if (sampleRate == 48000) downsample48kTo16k(samples) else samples
+    }
+
+    // 48kHz -> 16kHz: anti-alias low-pass filter before 3:1 decimation.
+    private fun downsample48kTo16k(input: FloatArray): FloatArray {
+        val taps = 97
+        val half = taps / 2
+        val cutoff = 0.30
+        val kernel = DoubleArray(taps) { i ->
+            val n = i - half
+            val sinc = if (n == 0) 1.0 else sin(PI * cutoff * n) / (PI * cutoff * n)
+            val window = 0.42 - 0.5 * cos(2.0 * PI * i / (taps - 1)) +
+                0.08 * cos(4.0 * PI * i / (taps - 1))
+            cutoff * sinc * window
+        }
+        val sum = kernel.sum()
+        for (i in kernel.indices) kernel[i] /= sum
+
+        return FloatArray((input.size + 2) / 3) { outputIndex ->
+            val center = outputIndex * 3
+            var sample = 0.0
+            for (tap in kernel.indices) {
+                val pos = center + tap - half
+                if (pos in input.indices) sample += input[pos] * kernel[tap]
+            }
+            sample.toFloat()
+        }
     }
 }
