@@ -1,0 +1,2 @@
+# Preserve Unix line endings for Android shell scripts on Windows
+qcsboard/scripts/*.sh text eol=lf
