@@ -24,7 +24,7 @@ import kotlin.math.sqrt
 class MainActivity : Activity() {
     companion object {
         private const val REQUEST_RECORD_AUDIO = 1001
-        private const val SAMPLE_RATE = 48000
+        private const val SAMPLE_RATE = 44100
         private const val CHANNEL_CONFIG = AudioFormat.CHANNEL_IN_MONO
         private const val AUDIO_FORMAT = AudioFormat.ENCODING_PCM_16BIT
         private const val RECORD_SECONDS = 5
