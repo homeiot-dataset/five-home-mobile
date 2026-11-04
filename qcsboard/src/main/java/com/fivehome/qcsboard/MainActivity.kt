@@ -37,6 +37,7 @@ class MainActivity : Activity() {
     private lateinit var sttButton: Button
     private lateinit var vadButton: Button
     private lateinit var vadSttButton: Button
+    private lateinit var helperButton: Button
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -75,6 +76,11 @@ class MainActivity : Activity() {
             setOnClickListener { runVadStt() }
         }
         root.addView(vadSttButton)
+        helperButton = Button(this).apply {
+            text = "마이크 녹음 → VAD → STT (보조 프로그램)"
+            setOnClickListener { runHelperRecording() }
+        }
+        root.addView(helperButton)
         setContentView(root)
 
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
@@ -232,6 +238,55 @@ class MainActivity : Activity() {
                     appendLine("파일: ${wavFile.absolutePath}")
                 }
                 recordButton.isEnabled = true
+            }
+        }
+    }
+
+    private fun runHelperRecording() {
+        val directory = File(getExternalFilesDir(null), "stt")
+        directory.mkdirs()
+        val request = File(directory, "record.request")
+        val done = File(directory, "record.done")
+        val error = File(directory, "record.error")
+        val busy = File(directory, "record.busy")
+
+        recordButton.isEnabled = false
+        sttButton.isEnabled = false
+        vadButton.isEnabled = false
+        vadSttButton.isEnabled = false
+        helperButton.isEnabled = false
+        statusText.text = "USB 녹음 요청 중...\n5초 동안 마이크에 말해주세요."
+
+        thread {
+            val result = try {
+                done.delete()
+                error.delete()
+                busy.delete()
+                request.writeText("record\n")
+                val deadline = System.currentTimeMillis() + 20000L
+                while (!done.exists() && !error.exists() && System.currentTimeMillis() < deadline) {
+                    Thread.sleep(200L)
+                }
+                when {
+                    error.exists() -> "녹음 보조 프로그램 오류: ${error.readText()}"
+                    done.exists() -> {
+                        val message = BoardSenseVoice.recognizeVadSegments(directory)
+                        "실제 녹음 완료\n$message"
+                    }
+                    else -> "녹음 요청 시간 초과. 빌드 작업 창에서 root 보조 프로그램 실행 여부를 확인해줘."
+                }
+            } catch (error: Throwable) {
+                "녹음 → STT 실패: ${error.javaClass.simpleName}\n${error.message}"
+            } finally {
+                request.delete()
+            }
+            runOnUiThread {
+                statusText.text = result
+                recordButton.isEnabled = true
+                sttButton.isEnabled = true
+                vadButton.isEnabled = true
+                vadSttButton.isEnabled = true
+                helperButton.isEnabled = true
             }
         }
     }
