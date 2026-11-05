@@ -12,6 +12,7 @@ import android.os.Bundle
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.ScrollView
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import java.io.File
@@ -38,6 +39,7 @@ class MainActivity : Activity() {
     private lateinit var vadButton: Button
     private lateinit var vadSttButton: Button
     private lateinit var helperButton: Button
+    private lateinit var backendPanel: BoardBackendPanel
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -81,7 +83,8 @@ class MainActivity : Activity() {
             setOnClickListener { runHelperRecording() }
         }
         root.addView(helperButton)
-        setContentView(root)
+        backendPanel = BoardBackendPanel(this, root)
+        setContentView(ScrollView(this).apply { addView(root) })
 
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             ActivityCompat.requestPermissions(
@@ -128,7 +131,7 @@ class MainActivity : Activity() {
             return
         }
 
-        recordButton.isEnabled = false
+        setAudioButtonsEnabled(false)
         statusText.text = "USB 마이크: ${usb.productName}\n48kHz 녹음 중..."
 
         thread {
@@ -141,7 +144,7 @@ class MainActivity : Activity() {
             if (minBufferBytes <= 0) {
                 runOnUiThread {
                     statusText.text = "AudioRecord 최소 버퍼 크기 확인 실패: $minBufferBytes"
-                    recordButton.isEnabled = true
+                    setAudioButtonsEnabled(true)
                 }
                 return@thread
             }
@@ -158,7 +161,7 @@ class MainActivity : Activity() {
                 recorder.release()
                 runOnUiThread {
                     statusText.text = "AudioRecord 초기화 실패"
-                    recordButton.isEnabled = true
+                    setAudioButtonsEnabled(true)
                 }
                 return@thread
             }
@@ -201,7 +204,7 @@ class MainActivity : Activity() {
 
                 runOnUiThread {
                     statusText.text = "녹음 실패\n${e.message}"
-                    recordButton.isEnabled = true
+                    setAudioButtonsEnabled(true)
                 }
                 return@thread
             }
@@ -237,12 +240,13 @@ class MainActivity : Activity() {
                     appendLine("RMS: %.2f".format(rms))
                     appendLine("파일: ${wavFile.absolutePath}")
                 }
-                recordButton.isEnabled = true
+                setAudioButtonsEnabled(true)
             }
         }
     }
 
     private fun runHelperRecording() {
+        backendPanel.setRecognizedText("")
         val directory = File(getExternalFilesDir(null), "stt")
         directory.mkdirs()
         val request = File(directory, "record.request")
@@ -250,11 +254,7 @@ class MainActivity : Activity() {
         val error = File(directory, "record.error")
         val busy = File(directory, "record.busy")
 
-        recordButton.isEnabled = false
-        sttButton.isEnabled = false
-        vadButton.isEnabled = false
-        vadSttButton.isEnabled = false
-        helperButton.isEnabled = false
+        setAudioButtonsEnabled(false)
         statusText.text = "USB 녹음 요청 중...\n5초 동안 마이크에 말해주세요."
 
         thread {
@@ -270,7 +270,7 @@ class MainActivity : Activity() {
                 when {
                     error.exists() -> "녹음 보조 프로그램 오류: ${error.readText()}"
                     done.exists() -> {
-                        val message = BoardSenseVoice.recognizeVadSegments(directory)
+                        val message = BoardSenseVoice.recognizeVadSegments(directory, backendPanel::setRecognizedText)
                         "실제 녹음 완료\n$message"
                     }
                     else -> "녹음 요청 시간 초과. 빌드 작업 창에서 root 보조 프로그램 실행 여부를 확인해줘."
@@ -282,42 +282,31 @@ class MainActivity : Activity() {
             }
             runOnUiThread {
                 statusText.text = result
-                recordButton.isEnabled = true
-                sttButton.isEnabled = true
-                vadButton.isEnabled = true
-                vadSttButton.isEnabled = true
-                helperButton.isEnabled = true
+                setAudioButtonsEnabled(true)
             }
         }
     }
 
     private fun runVadStt() {
-        recordButton.isEnabled = false
-        sttButton.isEnabled = false
-        vadButton.isEnabled = false
-        vadSttButton.isEnabled = false
+        backendPanel.setRecognizedText("")
+        setAudioButtonsEnabled(false)
         statusText.text = "QCS 보드에서 VAD → STT 통합 실행 중..."
 
         thread {
             val message = try {
-                BoardSenseVoice.recognizeVadSegments(File(getExternalFilesDir(null), "stt"))
+                BoardSenseVoice.recognizeVadSegments(File(getExternalFilesDir(null), "stt"), backendPanel::setRecognizedText)
             } catch (error: Throwable) {
                 "VAD → STT 실행 실패: ${error.javaClass.simpleName}\n${error.message}"
             }
             runOnUiThread {
                 statusText.text = message
-                recordButton.isEnabled = true
-                sttButton.isEnabled = true
-                vadButton.isEnabled = true
-                vadSttButton.isEnabled = true
+                setAudioButtonsEnabled(true)
             }
         }
     }
 
     private fun runBoardVad() {
-        recordButton.isEnabled = false
-        sttButton.isEnabled = false
-        vadButton.isEnabled = false
+        setAudioButtonsEnabled(false)
         statusText.text = "QCS 보드에서 Silero VAD 검사 중..."
 
         thread {
@@ -329,31 +318,39 @@ class MainActivity : Activity() {
             }
             runOnUiThread {
                 statusText.text = message
-                recordButton.isEnabled = true
-                sttButton.isEnabled = true
-                vadButton.isEnabled = true
+                setAudioButtonsEnabled(true)
             }
         }
     }
 
     private fun runBoardStt() {
-        recordButton.isEnabled = false
-        sttButton.isEnabled = false
+        backendPanel.setRecognizedText("")
+        setAudioButtonsEnabled(false)
         statusText.text = "QCS 보드에서 SenseVoice 실행 중...\n녹음한 WAV 파일을 분석합니다."
 
         thread {
             val message = try {
                 val directory = File(getExternalFilesDir(null), "stt")
-                BoardSenseVoice.recognize(directory)
+                BoardSenseVoice.recognize(directory, backendPanel::setRecognizedText)
             } catch (error: Throwable) {
                 "보드 STT 실행 실패: ${error.javaClass.simpleName}\n${error.message}"
             }
             runOnUiThread {
                 statusText.text = message
-                recordButton.isEnabled = true
-                sttButton.isEnabled = true
+                setAudioButtonsEnabled(true)
             }
         }
+    }
+
+    private fun setAudioButtonsEnabled(enabled: Boolean) {
+        listOf(recordButton, sttButton, vadButton, vadSttButton, helperButton).forEach {
+            it.isEnabled = enabled
+        }
+    }
+
+    override fun onDestroy() {
+        backendPanel.close()
+        super.onDestroy()
     }
 
     private fun writeWavFile(file: File, samples: ShortArray, sampleCount: Int, sampleRate: Int) {
@@ -385,3 +382,4 @@ class MainActivity : Activity() {
         }
     }
 }
+

@@ -3,6 +3,7 @@ package com.fivehome.app
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.content.Context
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.Image
@@ -18,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -31,13 +33,12 @@ import okhttp3.WebSocketListener
 import org.json.JSONObject
 import java.util.UUID
 import java.util.concurrent.TimeUnit
+import java.net.URI
 
 private val Teal = Color(0xFF00AAA5)
 private val Navy = Color(0xFF12365B)
 private val Background = Color(0xFFF5FAFA)
 
-// 서버를 실제로 실행하는 PC의 IP로 변경하세요.
-private const val SERVER_URL = "ws://192.168.55.164:8765/"
 private const val RESPONSE_TIMEOUT_MS = 20_000L
 
 class MainActivity : ComponentActivity() {
@@ -60,6 +61,13 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun FiveHomeScreen() {
+    val context = LocalContext.current
+    val preferences = remember(context) {
+        context.getSharedPreferences("backend", Context.MODE_PRIVATE)
+    }
+    var serverUrl by remember { mutableStateOf(preferences.getString("url", "") ?: "") }
+    var addressInput by remember { mutableStateOf(serverUrl) }
+    var addressError by remember { mutableStateOf<String?>(null) }
     var status by remember { mutableStateOf("대기 중") }
     var query by remember {
         mutableStateOf("아직 입력된 음성이 없습니다.")
@@ -104,7 +112,14 @@ fun FiveHomeScreen() {
         }
     }
 
-    DisposableEffect(reconnectKey) {
+    DisposableEffect(serverUrl, reconnectKey) {
+        if (serverUrl.isBlank()) {
+            connected = false
+            connectionText = "서버 주소를 입력해 주세요"
+            status = "연결 준비"
+            aiResponse = "백엔드를 실행하는 PC 주소를 입력해 주세요."
+            return@DisposableEffect onDispose { }
+        }
         val mainHandler = Handler(Looper.getMainLooper())
         var disposed = false
 
@@ -263,7 +278,7 @@ fun FiveHomeScreen() {
 
         val ws = client.newWebSocket(
             Request.Builder()
-                .url(SERVER_URL)
+                .url(serverUrl)
                 .build(),
             listener
         )
@@ -309,6 +324,33 @@ fun FiveHomeScreen() {
             )
 
             Spacer(modifier = Modifier.height(28.dp))
+
+            OutlinedTextField(
+                value = addressInput,
+                onValueChange = { addressInput = it; addressError = null },
+                label = { Text("백엔드 서버 주소") },
+                placeholder = { Text("ws://192.168.0.10:8765/") },
+                singleLine = true,
+                isError = addressError != null,
+                enabled = !running,
+                modifier = Modifier.fillMaxWidth()
+            )
+            addressError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            TextButton(
+                enabled = !running,
+                onClick = {
+                    try {
+                        val normalized = normalizeAppServerUrl(addressInput)
+                        preferences.edit().putString("url", normalized).apply()
+                        addressInput = normalized
+                        serverUrl = normalized
+                        reconnectKey++
+                        addressError = null
+                    } catch (_: Exception) {
+                        addressError = "ws://백엔드PC주소:8765/ 형식으로 입력해 주세요."
+                    }
+                }
+            ) { Text("서버 연결 / 변경") }
 
             Text(
                 text = connectionText,
@@ -443,7 +485,7 @@ fun FiveHomeScreen() {
                 )
             }
 
-            if (!connected) {
+            if (!connected && serverUrl.isNotBlank()) {
                 TextButton(
                     onClick = { reconnectKey++ }
                 ) {
@@ -460,6 +502,16 @@ fun FiveHomeScreen() {
             )
         }
     }
+}
+
+private fun normalizeAppServerUrl(value: String): String {
+    val uri = URI(value.trim())
+    require(uri.scheme == "ws" || uri.scheme == "wss")
+    require(!uri.host.isNullOrBlank() && uri.rawUserInfo == null)
+    require(uri.rawQuery == null && uri.rawFragment == null)
+    require(uri.path.isNullOrEmpty() || uri.path == "/" || uri.path == "/app")
+    require(uri.port == -1 || uri.port in 1..65535)
+    return URI(uri.scheme, null, uri.host, if (uri.port == -1) 8765 else uri.port, "/", null, null).toASCIIString()
 }
 
 @Composable
@@ -493,3 +545,4 @@ private fun deviceConnectionLabel(serverConnected: Boolean, deviceConnected: Boo
         null -> "확인 중"
     }
 }
+

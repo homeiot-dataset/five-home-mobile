@@ -23,4 +23,6 @@ android {
 dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(files("libs/sherpa-onnx-2.0.1.aar"))
+    implementation("com.squareup.okhttp3:okhttp:5.3.0")
 }
+
