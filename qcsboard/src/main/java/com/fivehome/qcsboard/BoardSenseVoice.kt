@@ -15,7 +15,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 object BoardSenseVoice {
-    fun recognize(directory: File): String {
+    fun recognize(directory: File, onRecognized: (String) -> Unit = {}): String {
         val model = File(directory, "model.int8.onnx")
         val tokens = File(directory, "tokens.txt")
         val audio48 = File(directory, "test48k.wav")
@@ -51,6 +51,7 @@ object BoardSenseVoice {
                 stream.acceptWaveform(samples, sampleRate)
                 recognizer.decode(stream)
                 val result = recognizer.getResult(stream)
+                onRecognized(result.text)
                 return "인식 결과: ${result.text}\n언어: ${result.lang}\n입력 파일: ${audio.name}\n음성: ${samples.size}샘플 / ${sampleRate}Hz"
             } finally {
                 stream.release()
@@ -79,7 +80,7 @@ object BoardSenseVoice {
         }
     }
 
-    fun recognizeVadSegments(directory: File): String {
+    fun recognizeVadSegments(directory: File, onRecognized: (String) -> Unit = {}): String {
         val model = File(directory, "model.int8.onnx")
         val tokens = File(directory, "tokens.txt")
         require(model.isFile && model.length() > 1_000_000L) { "SenseVoice 모델이 없습니다." }
@@ -88,7 +89,10 @@ object BoardSenseVoice {
         val audio = testAudioFile(directory)
         val (sampleRate, samples) = readWav(audio)
         val segments = findSpeechSegments(directory, sampleRate, samples)
-        if (segments.isEmpty()) return "VAD → STT 완료\n음성 구간이 감지되지 않았습니다."
+        if (segments.isEmpty()) {
+            onRecognized("")
+            return "VAD → STT 완료\n음성 구간이 감지되지 않았습니다."
+        }
 
         val recognizer = OfflineRecognizer(
             config = OfflineRecognizerConfig(
@@ -105,7 +109,8 @@ object BoardSenseVoice {
         )
 
         try {
-            return buildString {
+            val recognizedParts = mutableListOf<String>()
+            val report = buildString {
                 appendLine("QCS 보드 VAD → STT 완료")
                 appendLine("파일: ${audio.name}")
                 appendLine("감지된 음성 구간: ${segments.size}개")
@@ -115,6 +120,7 @@ object BoardSenseVoice {
                         stream.acceptWaveform(segmentSamples, sampleRate)
                         recognizer.decode(stream)
                         val result = recognizer.getResult(stream)
+                        if (result.text.isNotBlank()) recognizedParts.add(result.text.trim())
                         val startSec = start.toDouble() / sampleRate
                         val endSec = (start + segmentSamples.size).toDouble() / sampleRate
                         appendLine("${index + 1}번 (%.2f~%.2f초): ${result.text}".format(startSec, endSec))
@@ -123,6 +129,8 @@ object BoardSenseVoice {
                     }
                 }
             }
+            onRecognized(recognizedParts.joinToString(" "))
+            return report
         } finally {
             recognizer.release()
         }
@@ -264,3 +272,4 @@ object BoardSenseVoice {
         }
     }
 }
+
