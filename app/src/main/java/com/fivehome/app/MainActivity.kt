@@ -186,6 +186,13 @@ fun FiveHomeScreen() {
                             }
                             return
                         }
+                        "stt_result" -> {
+                            val recognizedText = data.opt("recognized_text") as? String
+                            if (!recognizedText.isNullOrBlank()) {
+                                updateUi { query = recognizedText }
+                            }
+                            return
+                        }
                         "command_update" -> Unit
                         else -> return
                     }
