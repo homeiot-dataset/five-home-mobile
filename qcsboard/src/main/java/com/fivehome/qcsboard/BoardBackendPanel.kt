@@ -23,6 +23,9 @@ class BoardBackendPanel(private val activity: Activity, parent: LinearLayout) {
         hint = "STT 인식 문장 (STT 실행 시 자동 반영)"
         minLines = 2
     }
+    private val normalizedPreview = TextView(activity).apply {
+        text = "LLM 입력용 변환: (음성 인식 전)"
+    }
     private val dslText = EditText(activity).apply {
         hint = "명령 모델 출력(DSL)을 붙여넣으세요"
         minLines = 2
@@ -46,8 +49,8 @@ class BoardBackendPanel(private val activity: Activity, parent: LinearLayout) {
             textSize = 18f
             setPadding(0, 32, 0, 8)
         })
-        listOf(address, connectButton, connectionText, testButton, recognizedText, dslText,
-            sendButton, resultText).forEach { parent.addView(it) }
+        listOf(address, connectButton, connectionText, testButton, recognizedText, normalizedPreview,
+            dslText, sendButton, resultText).forEach { parent.addView(it) }
         connectButton.setOnClickListener {
             try {
                 val normalized = client.connect(address.text.toString())
@@ -84,6 +87,11 @@ class BoardBackendPanel(private val activity: Activity, parent: LinearLayout) {
         activity.runOnUiThread {
             if (!closed) {
                 recognizedText.setText(text)
+                normalizedPreview.text = if (text.isBlank()) {
+                    "LLM 입력용 변환: (인식 결과 없음)"
+                } else {
+                    "LLM 입력용 변환: ${KoreanTextNormalizer.normalize(text)}"
+                }
                 // Never pair an earlier model output with a newly recognized sentence.
                 dslText.setText("")
                 if (text.isNotBlank()) {
