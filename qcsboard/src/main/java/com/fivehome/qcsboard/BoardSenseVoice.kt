@@ -123,7 +123,7 @@ object BoardSenseVoice {
                         if (result.text.isNotBlank()) recognizedParts.add(result.text.trim())
                         val startSec = start.toDouble() / sampleRate
                         val endSec = (start + segmentSamples.size).toDouble() / sampleRate
-                        appendLine("${index + 1}번 (%.2f~%.2f초): ${result.text}".format(startSec, endSec))
+                        appendLine("${index + 1}번 (%.2f~%.2f초): ".format(startSec, endSec) + result.text)
                     } finally {
                         stream.release()
                     }
