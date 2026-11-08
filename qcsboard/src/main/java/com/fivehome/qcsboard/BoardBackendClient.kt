@@ -89,11 +89,13 @@ class BoardBackendClient(
         check(connected && !destroyed) { "먼저 백엔드에 연결하세요." }
         require(recognizedText.isNotBlank()) { "인식 문장이 비어 있습니다." }
 
+        val normalizedText = KoreanTextNormalizer.normalize(recognizedText)
         val request = JSONObject()
             .put("type", "stt_result")
             .put("schema_version", "1.0")
             .put("request_id", UUID.randomUUID().toString())
             .put("recognized_text", recognizedText)
+            .put("normalized_text", normalizedText)
 
         return socket?.send(request.toString()) == true
     }
