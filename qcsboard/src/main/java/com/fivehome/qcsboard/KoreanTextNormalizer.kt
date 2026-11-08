@@ -12,6 +12,32 @@ object KoreanTextNormalizer {
     private val smallUnits = listOf("", "십", "백", "천")
     private val largeUnits = listOf("", "만", "억", "조", "경", "해")
 
+    /**
+     * Remove sentence punctuation for QCS/mobile display while retaining useful
+     * numeric notation such as 23.5, 1,000, 50% and 23°C.
+     */
+    fun forDisplay(text: String): String {
+        if (text.isBlank()) return ""
+
+        val cleaned = buildString {
+            text.forEachIndexed { index, char ->
+                val betweenDigits = (char == '.' || char == ',') &&
+                    index > 0 && index < text.lastIndex &&
+                    text[index - 1].isDigit() && text[index + 1].isDigit()
+                val numericSign = (char == '-' || char == '+') &&
+                    index < text.lastIndex && text[index + 1].isDigit() &&
+                    (index == 0 || !text[index - 1].isLetterOrDigit())
+                val numericUnitSymbol = char == '%' || char == '℃' || char == '°'
+                append(
+                    if (char.isLetterOrDigit() || char.isWhitespace() ||
+                        betweenDigits || numericSign || numericUnitSymbol
+                    ) char else ' '
+                )
+            }
+        }
+        return whitespacePattern.replace(cleaned, " ").trim()
+    }
+
     fun normalize(text: String): String {
         if (text.isBlank()) return ""
 
