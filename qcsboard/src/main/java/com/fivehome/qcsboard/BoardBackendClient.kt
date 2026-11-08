@@ -83,6 +83,21 @@ class BoardBackendClient(
         return normalized
     }
 
+    /** Send the actual STT text without LLM or device control. */
+    fun sendSttResult(recognizedText: String): Boolean {
+        checkMainThread()
+        check(connected && !destroyed) { "먼저 백엔드에 연결하세요." }
+        require(recognizedText.isNotBlank()) { "인식 문장이 비어 있습니다." }
+
+        val request = JSONObject()
+            .put("type", "stt_result")
+            .put("schema_version", "1.0")
+            .put("request_id", UUID.randomUUID().toString())
+            .put("recognized_text", recognizedText)
+
+        return socket?.send(request.toString()) == true
+    }
+
     /** Does not invent a command from STT text, retry, or report execution before the web ACK. */
     fun sendCommand(recognizedText: String, dsl: String): String {
         checkMainThread()
