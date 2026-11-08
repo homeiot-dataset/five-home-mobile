@@ -51,7 +51,7 @@ object BoardSenseVoice {
                 stream.acceptWaveform(samples, sampleRate)
                 recognizer.decode(stream)
                 val result = recognizer.getResult(stream)
-                onRecognized(result.text)
+                onRecognized(KoreanTextNormalizer.normalize(result.text))
                 return "인식 결과: ${result.text}\n언어: ${result.lang}\n입력 파일: ${audio.name}\n음성: ${samples.size}샘플 / ${sampleRate}Hz"
             } finally {
                 stream.release()
@@ -129,7 +129,7 @@ object BoardSenseVoice {
                     }
                 }
             }
-            onRecognized(recognizedParts.joinToString(" "))
+            onRecognized(KoreanTextNormalizer.normalize(recognizedParts.joinToString(" ")))
             return report
         } finally {
             recognizer.release()
