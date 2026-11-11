@@ -80,13 +80,19 @@ object BoardSenseVoice {
         }
     }
 
-    fun recognizeVadSegments(directory: File, onRecognized: (String) -> Unit = {}): String {
+    fun recognizeVadSegments(directory: File, onRecognized: (String) -> Unit = {}): String =
+        recognizeVadSegments(directory, testAudioFile(directory), onRecognized)
+
+    fun recognizeVadSegments(
+        directory: File,
+        audio: File,
+        onRecognized: (String) -> Unit = {}
+    ): String {
         val model = File(directory, "model.int8.onnx")
         val tokens = File(directory, "tokens.txt")
         require(model.isFile && model.length() > 1_000_000L) { "SenseVoice 모델이 없습니다." }
         require(tokens.isFile && tokens.length() > 0L) { "SenseVoice 토큰 파일이 없습니다." }
 
-        val audio = testAudioFile(directory)
         val (sampleRate, samples) = readWav(audio)
         val segments = findSpeechSegments(directory, sampleRate, samples)
         if (segments.isEmpty()) {
