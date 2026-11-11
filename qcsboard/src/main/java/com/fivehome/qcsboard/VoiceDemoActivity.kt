@@ -2,6 +2,8 @@ package com.fivehome.qcsboard
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
+import android.content.DialogInterface
 import android.content.pm.PackageManager
 import android.content.res.ColorStateList
 import android.graphics.Color
@@ -10,11 +12,13 @@ import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
 import android.graphics.drawable.StateListDrawable
 import android.os.Bundle
+import android.text.InputType
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.Button
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
@@ -41,19 +45,47 @@ class VoiceDemoActivity : Activity() {
     private lateinit var guidanceText: TextView
     private lateinit var progress: ProgressBar
     private lateinit var speakButton: Button
+    private lateinit var backendStatus: TextView
+    private lateinit var speechStatus: TextView
+    private lateinit var backendSettings: Button
     private var modelDirectory: File? = null
     private var voiceWorker: Thread? = null
+    private lateinit var backend: BoardBackendClient
+    private var speech: BoardSpeechOutput? = null
+    private val commandModel: CommandModel? by lazy { createCommandModel() }
+    private val backendPreferences by lazy { getSharedPreferences("backend", MODE_PRIVATE) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(createScreen())
         window.statusBarColor = BACKGROUND
         showStatus("대기 중", "‘말하기’를 누르고 녹음 안내가 뜨면 말씀해 주세요.")
+        backend = BoardBackendClient(
+            onConnection = { _, message ->
+                backendStatus.text = message
+                updateControls()
+            },
+            onResult = { _, success, message ->
+                showStatus(if (success) "적용 완료" else "적용 실패 또는 확인 필요", message)
+                speech?.speak(message)
+                updateControls()
+            }
+        )
+        speech = BoardSpeechOutput(this) { status ->
+            speechStatus.text = status
+        }
+        backendPreferences.getString("url", null)?.takeIf { it.isNotBlank() }?.let { saved ->
+            try {
+                backend.connect(saved)
+            } catch (error: Exception) {
+                backendStatus.text = "백엔드 설정에서 주소를 확인해 주세요."
+            }
+        }
 
         val directory = getExternalFilesDir(null)?.let { File(it, "stt") }
         if (directory == null || (!directory.isDirectory && !directory.mkdirs())) {
             showStatus("준비 실패", "음성 인식 폴더를 열 수 없어요.")
-            speakButton.isEnabled = false
+            updateControls()
             return
         }
         modelDirectory = directory
@@ -64,6 +96,7 @@ class VoiceDemoActivity : Activity() {
                 requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQUEST_RECORD_AUDIO)
             }
         }
+        updateControls()
     }
 
     private fun createScreen(): ScrollView {
@@ -138,6 +171,19 @@ class VoiceDemoActivity : Activity() {
             background = RippleDrawable(ColorStateList.valueOf(0x2812365B), buttonFill, null)
         }
         screen.addView(speakButton, row(16, dp(minOf(contentWidth, 360)), dp(58)))
+        backendStatus = label("백엔드 연결 안 됨", 14f, color = MUTED).apply {
+            gravity = Gravity.CENTER
+        }
+        speechStatus = label("TTS 초기화 중", 14f, color = MUTED).apply {
+            gravity = Gravity.CENTER
+        }
+        backendSettings = Button(this).apply {
+            text = "백엔드 설정"
+            setOnClickListener { showBackendSettings() }
+        }
+        screen.addView(backendStatus, row(12))
+        screen.addView(speechStatus, row(6))
+        screen.addView(backendSettings, row(6, dp(minOf(contentWidth, 240))))
 
         val frame = FrameLayout(this).apply {
             val padding = dp(if (compact) 12 else 20)
@@ -149,6 +195,37 @@ class VoiceDemoActivity : Activity() {
             isFillViewport = true
             addView(frame)
         }
+    }
+
+    private fun showBackendSettings() {
+        val input = EditText(this).apply {
+            hint = "ws://백엔드PC주소:8765/board"
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            setSingleLine(true)
+            setText(backendPreferences.getString("url", ""))
+        }
+        val content = FrameLayout(this).apply {
+            setPadding(dp(24), dp(12), dp(24), 0)
+            addView(input, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("백엔드 설정")
+            .setView(content)
+            .setNegativeButton("취소", null)
+            .setPositiveButton("연결", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(DialogInterface.BUTTON_POSITIVE).setOnClickListener {
+                try {
+                    val address = backend.connect(input.text.toString())
+                    backendPreferences.edit().putString("url", address).apply()
+                    dialog.dismiss()
+                } catch (error: Exception) {
+                    input.error = "백엔드 주소를 확인해 주세요. ${error.message.orEmpty()}"
+                }
+            }
+        }
+        dialog.show()
     }
 
     override fun onRequestPermissionsResult(
@@ -166,9 +243,8 @@ class VoiceDemoActivity : Activity() {
     }
 
     private fun captureVoice(directory: File) {
-        if (voiceWorker != null || isFinishing || isDestroyed) return
-        speakButton.isEnabled = false
-        speakButton.text = "처리 중…"
+        if (isBusy() || isFinishing || isDestroyed) return
+        speech?.stop()
         showStatus("마이크 확인 중", "보드에 연결된 USB 마이크를 확인하고 있어요.", busy = true)
         recognizedText.text = "인식 결과를 기다리고 있어요."
 
@@ -187,13 +263,12 @@ class VoiceDemoActivity : Activity() {
                 } finally {
                     audio.delete()
                 }
-                updateScreen {
-                    if (transcript.isEmpty()) {
+                if (transcript.isEmpty()) {
+                    updateScreen {
                         showFailure("음성 인식 실패", "음성을 인식하지 못했어요. 다시 말해 주세요.")
-                    } else {
-                        recognizedText.text = transcript
-                        showStatus("음성 인식 완료", "다시 녹음하려면 ‘말하기’를 눌러 주세요.")
                     }
+                } else {
+                    handleRecognizedText(transcript)
                 }
             } catch (error: InterruptedException) {
                 Thread.currentThread().interrupt()
@@ -206,11 +281,66 @@ class VoiceDemoActivity : Activity() {
             } finally {
                 updateScreen {
                     voiceWorker = null
-                    speakButton.text = "말하기"
-                    speakButton.isEnabled = true
+                    updateControls()
                 }
             }
         }
+        updateControls()
+    }
+
+    // Runs lazily on the STT worker. Return the team's real local runtime adapter here.
+    private fun createCommandModel(): CommandModel? = null
+
+    private fun handleRecognizedText(text: String) {
+        updateScreen {
+            recognizedText.text = text
+            showStatus("명령 해석 중", "인식 문장에서 제어 명령을 만들고 있어요.", busy = true)
+        }
+        if (Thread.currentThread().isInterrupted) throw InterruptedException()
+        try {
+            val model = commandModel
+            if (model == null) {
+                updateScreen {
+                    showStatus("음성 인식 완료", "기기를 제어하려면 QCS 명령 모델을 연결해 주세요.")
+                }
+                return
+            }
+            val dsl = model.infer(text).trim()
+            check(dsl.isNotEmpty()) { "명령 모델이 빈 결과를 반환했어요." }
+            if (Thread.currentThread().isInterrupted) throw InterruptedException()
+            updateScreen { sendCommand(text, dsl) }
+        } catch (error: InterruptedException) {
+            throw error
+        } catch (error: Exception) {
+            updateScreen { showStatus("명령 해석 실패", error.message ?: "명령 모델을 확인해 주세요.") }
+        } catch (error: LinkageError) {
+            updateScreen { showStatus("명령 해석 실패", "명령 모델의 실행 라이브러리를 불러오지 못했어요.") }
+        }
+    }
+
+    private fun sendCommand(text: String, dsl: String) {
+        if (!backend.connected) {
+            showStatus("백엔드 연결 필요", "백엔드 설정에서 서버에 연결한 뒤 다시 말해 주세요.")
+            return
+        }
+        try {
+            speech?.stop()
+            backend.sendCommand(text, dsl)
+            showStatus("적용 중", "웹 시뮬레이터의 적용 결과를 기다리고 있어요.", busy = true)
+        } catch (error: Exception) {
+            showStatus("명령 전송 실패", error.message ?: "백엔드 연결을 확인해 주세요.")
+        } finally {
+            updateControls()
+        }
+    }
+
+    private fun isBusy() = voiceWorker != null || backend.pendingRequestId != null
+
+    private fun updateControls() {
+        val busy = isBusy()
+        speakButton.text = if (busy) "처리 중…" else "말하기"
+        speakButton.isEnabled = modelDirectory != null && !busy
+        backendSettings.isEnabled = !busy
     }
 
     private fun showStatus(status: String, guidance: String, busy: Boolean = false) {
@@ -250,6 +380,8 @@ class VoiceDemoActivity : Activity() {
 
     override fun onDestroy() {
         voiceWorker?.interrupt()
+        backend.close()
+        speech?.close()
         super.onDestroy()
     }
 }
