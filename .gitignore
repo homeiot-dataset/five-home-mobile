@@ -42,3 +42,6 @@ __pycache__/
 *.pyc
 .venv/
 venv/
+
+# 앱 빌드 설정 (백엔드 주소 등)
+.env

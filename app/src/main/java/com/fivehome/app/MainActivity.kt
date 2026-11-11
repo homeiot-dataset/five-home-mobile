@@ -3,7 +3,6 @@ package com.fivehome.app
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.content.Context
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.Image
@@ -19,7 +18,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -33,13 +31,13 @@ import okhttp3.WebSocketListener
 import org.json.JSONObject
 import java.util.UUID
 import java.util.concurrent.TimeUnit
-import java.net.URI
 
 private val Teal = Color(0xFF00AAA5)
 private val Navy = Color(0xFF12365B)
 private val Background = Color(0xFFF5FAFA)
 
 private const val RESPONSE_TIMEOUT_MS = 20_000L
+private const val RECONNECT_DELAY_MS = 12_000L
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -61,13 +59,8 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun FiveHomeScreen() {
-    val context = LocalContext.current
-    val preferences = remember(context) {
-        context.getSharedPreferences("backend", Context.MODE_PRIVATE)
-    }
-    var serverUrl by remember { mutableStateOf(preferences.getString("url", "") ?: "") }
-    var addressInput by remember { mutableStateOf(serverUrl) }
-    var addressError by remember { mutableStateOf<String?>(null) }
+    // 백엔드 주소는 빌드할 때 .env의 BACKEND_URL에서 고정됩니다. 앱 안에서는 바꾸지 않습니다.
+    val serverUrl = BuildConfig.BACKEND_URL
     var status by remember { mutableStateOf("대기 중") }
     var query by remember {
         mutableStateOf("아직 입력된 음성이 없습니다.")
@@ -112,12 +105,20 @@ fun FiveHomeScreen() {
         }
     }
 
+    // 연결이 끊겨 있으면 일정 시간마다 자동으로 다시 연결합니다. (앱 안에 연결 버튼 없음)
+    LaunchedEffect(connected, reconnectKey) {
+        if (!connected && serverUrl.isNotBlank()) {
+            delay(RECONNECT_DELAY_MS)
+            if (!connected) reconnectKey++
+        }
+    }
+
     DisposableEffect(serverUrl, reconnectKey) {
         if (serverUrl.isBlank()) {
             connected = false
-            connectionText = "서버 주소를 입력해 주세요"
-            status = "연결 준비"
-            aiResponse = "백엔드를 실행하는 PC 주소를 입력해 주세요."
+            connectionText = "백엔드 주소 없음"
+            status = "설정 필요"
+            aiResponse = "빌드 설정(.env)에 BACKEND_URL을 넣고 앱을 다시 빌드해 주세요."
             return@DisposableEffect onDispose { }
         }
         val mainHandler = Handler(Looper.getMainLooper())
@@ -255,7 +256,7 @@ fun FiveHomeScreen() {
                 webSocket.close(code, reason)
 
                 updateUi {
-                    connectionLost("서버 연결이 종료됐어요. 다시 연결해 주세요.")
+                    connectionLost("서버 연결이 종료됐어요. 자동으로 다시 연결할게요.")
                 }
             }
 
@@ -265,7 +266,7 @@ fun FiveHomeScreen() {
                 reason: String
             ) {
                 updateUi {
-                    connectionLost("서버 연결이 종료됐어요. 다시 연결해 주세요.")
+                    connectionLost("서버 연결이 종료됐어요. 자동으로 다시 연결할게요.")
                 }
             }
 
@@ -276,7 +277,7 @@ fun FiveHomeScreen() {
             ) {
                 updateUi {
                     connectionLost(
-                        "서버 실행·IP·Wi-Fi를 확인해 주세요.\n" +
+                        "서버 실행·IP·네트워크를 확인해 주세요. 자동으로 다시 연결할게요.\n" +
                                 (t.message ?: "연결 오류")
                     )
                 }
@@ -301,224 +302,205 @@ fun FiveHomeScreen() {
         }
     }
 
+    // 가로 화면: 왼쪽 = 상태(로고·연결·로봇·진행 상태), 오른쪽 = 결과(들은 말·AI 응답)와 테스트 버튼
     Surface(
         modifier = Modifier.fillMaxSize(),
         color = Background
     ) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxSize()
                 .safeDrawingPadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp, vertical = 20.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+                .padding(horizontal = 36.dp, vertical = 28.dp),
+            horizontalArrangement = Arrangement.spacedBy(36.dp)
         ) {
-            Text(
-                text = "⌂  FIVE HOME",
-                modifier = Modifier.fillMaxWidth(),
-                color = Navy,
-                fontSize = 25.sp,
-                fontWeight = FontWeight.Bold
-            )
-
-            Text(
-                text = "음성 스마트홈 모니터링",
+            // ---------- 왼쪽: 상태 ----------
+            Column(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 6.dp),
-                color = Color(0xFF6B8295),
-                fontSize = 14.sp
-            )
-
-            Spacer(modifier = Modifier.height(28.dp))
-
-            OutlinedTextField(
-                value = addressInput,
-                onValueChange = { addressInput = it; addressError = null },
-                label = { Text("백엔드 서버 주소") },
-                placeholder = { Text("ws://192.168.0.10:8765/") },
-                singleLine = true,
-                isError = addressError != null,
-                enabled = !running,
-                modifier = Modifier.fillMaxWidth()
-            )
-            addressError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            TextButton(
-                enabled = !running,
-                onClick = {
-                    try {
-                        val normalized = normalizeAppServerUrl(addressInput)
-                        preferences.edit().putString("url", normalized).apply()
-                        addressInput = normalized
-                        serverUrl = normalized
-                        reconnectKey++
-                        addressError = null
-                    } catch (_: Exception) {
-                        addressError = "ws://백엔드PC주소:8765/ 형식으로 입력해 주세요."
-                    }
-                }
-            ) { Text("서버 연결 / 변경") }
-
-            Text(
-                text = connectionText,
-                color = if (connected) Teal else Color(0xFF9A5A36),
-                fontSize = 14.sp,
-                fontWeight = FontWeight.Bold
-            )
-
-            Text(
-                text = "보드: ${deviceConnectionLabel(connected, boardConnected)}  |  " +
-                        "웹: ${deviceConnectionLabel(connected, webConnected)}",
-                modifier = Modifier.padding(top = 8.dp),
-                color = Color(0xFF6B8295),
-                fontSize = 13.sp,
-                textAlign = TextAlign.Center
-            )
-
-            Spacer(modifier = Modifier.height(20.dp))
-
-            Box(
-                modifier = Modifier
-                    .size(220.dp)
-                    .background(
-                        color = Color(0xFFE0F5F1),
-                        shape = RoundedCornerShape(110.dp)
-                    ),
-                contentAlignment = Alignment.Center
-            ) {
-                Image(
-                    painter = painterResource(id = R.drawable.robot),
-                    contentDescription = "스마트홈 안내 로봇",
-                    modifier = Modifier.size(190.dp),
-                    contentScale = ContentScale.Fit
-                )
-            }
-
-            Spacer(modifier = Modifier.height(24.dp))
-
-            if (running) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(26.dp),
-                    color = Teal,
-                    strokeWidth = 3.dp
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-            }
-
-            Text(
-                text = status,
-                color = Navy,
-                fontSize = 27.sp,
-                fontWeight = FontWeight.Bold,
-                textAlign = TextAlign.Center
-            )
-
-            Spacer(modifier = Modifier.height(28.dp))
-
-            Card(
-                modifier = Modifier
-                    .widthIn(max = 520.dp)
-                    .fillMaxWidth(),
-                shape = RoundedCornerShape(22.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = Color.White
-                )
-            ) {
-                Column(modifier = Modifier.padding(20.dp)) {
-                    ResultSection(
-                        label = "들은 말",
-                        content = query,
-                        labelColor = Color(0xFF527C9E)
-                    )
-
-                    HorizontalDivider(
-                        modifier = Modifier.padding(vertical = 18.dp),
-                        color = Color(0xFFE4EEEE)
-                    )
-
-                    ResultSection(
-                        label = "AI 응답",
-                        content = aiResponse,
-                        labelColor = Teal
-                    )
-                }
-            }
-
-            Spacer(modifier = Modifier.height(26.dp))
-
-            Button(
-                onClick = {
-                    val requestId = UUID.randomUUID().toString()
-
-                    val request = JSONObject()
-                        .put("type", "demo_start")
-                        .put("request_id", requestId)
-                        .toString()
-
-                    activeRequestId = requestId
-                    running = true
-                    status = "요청 중"
-                    query = "테스트 응답을 기다리고 있어요."
-                    aiResponse = "서버에 테스트를 요청하고 있어요."
-
-                    val sent = socket?.send(request) == true
-
-                    if (!sent) {
-                        rememberFinishedRequest(requestId)
-                        boardConnected = null
-                        webConnected = null
-                        activeRequestId = null
-                        running = false
-                        connected = false
-                        connectionText = "재연결 필요"
-                        status = "전송 실패"
-                        aiResponse = "서버를 다시 연결해 주세요."
-                    }
-                },
-                enabled = connected && !running,
-                modifier = Modifier
-                    .widthIn(max = 360.dp)
-                    .fillMaxWidth()
-                    .height(58.dp),
-                shape = RoundedCornerShape(29.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = Teal
-                )
+                    .weight(0.42f)
+                    .fillMaxHeight(),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
-                    text = if (running) "처리 중…" else "테스트 명령 보내기",
-                    fontSize = 20.sp,
+                    text = "⌂  FIVE HOME",
+                    modifier = Modifier.fillMaxWidth(),
+                    color = Navy,
+                    fontSize = 26.sp,
                     fontWeight = FontWeight.Bold
                 )
+                Text(
+                    text = "음성 스마트홈 모니터링",
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                    color = Color(0xFF6B8295),
+                    fontSize = 14.sp
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = connectionText,
+                        color = if (connected) Teal else Color(0xFF9A5A36),
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "보드: ${deviceConnectionLabel(connected, boardConnected)}  |  " +
+                                "웹: ${deviceConnectionLabel(connected, webConnected)}",
+                        color = Color(0xFF6B8295),
+                        fontSize = 13.sp
+                    )
+                }
+
+                Spacer(modifier = Modifier.weight(1f))
+
+                Box(
+                    modifier = Modifier
+                        .size(240.dp)
+                        .background(
+                            color = Color(0xFFE0F5F1),
+                            shape = RoundedCornerShape(120.dp)
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.robot),
+                        contentDescription = "스마트홈 안내 로봇",
+                        modifier = Modifier.size(205.dp),
+                        contentScale = ContentScale.Fit
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(22.dp))
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    if (running) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(26.dp),
+                            color = Teal,
+                            strokeWidth = 3.dp
+                        )
+                    }
+                    Text(
+                        text = status,
+                        color = Navy,
+                        fontSize = 30.sp,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center
+                    )
+                }
+
+                Spacer(modifier = Modifier.weight(1f))
             }
 
-            if (!connected && serverUrl.isNotBlank()) {
-                TextButton(
-                    onClick = { reconnectKey++ }
+            // ---------- 오른쪽: 결과 ----------
+            Column(
+                modifier = Modifier
+                    .weight(0.58f)
+                    .fillMaxHeight(),
+                verticalArrangement = Arrangement.Center
+            ) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(22.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = Color.White
+                    )
                 ) {
-                    Text("서버 다시 연결")
+                    Column(
+                        modifier = Modifier
+                            .padding(24.dp)
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        ResultSection(
+                            label = "들은 말",
+                            content = query,
+                            labelColor = Color(0xFF527C9E)
+                        )
+
+                        HorizontalDivider(
+                            modifier = Modifier.padding(vertical = 20.dp),
+                            color = Color(0xFFE4EEEE)
+                        )
+
+                        ResultSection(
+                            label = "AI 응답",
+                            content = aiResponse,
+                            labelColor = Teal
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(24.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            val requestId = UUID.randomUUID().toString()
+
+                            val request = JSONObject()
+                                .put("type", "demo_start")
+                                .put("request_id", requestId)
+                                .toString()
+
+                            activeRequestId = requestId
+                            running = true
+                            status = "요청 중"
+                            query = "테스트 응답을 기다리고 있어요."
+                            aiResponse = "서버에 테스트를 요청하고 있어요."
+
+                            val sent = socket?.send(request) == true
+
+                            if (!sent) {
+                                rememberFinishedRequest(requestId)
+                                boardConnected = null
+                                webConnected = null
+                                activeRequestId = null
+                                running = false
+                                connected = false
+                                connectionText = "재연결 중"
+                                status = "전송 실패"
+                                aiResponse = "서버에 다시 연결하고 있어요."
+                            }
+                        },
+                        enabled = connected && !running,
+                        modifier = Modifier
+                            .width(300.dp)
+                            .height(60.dp),
+                        shape = RoundedCornerShape(30.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Teal
+                        )
+                    ) {
+                        Text(
+                            text = if (running) "처리 중…" else "테스트 명령 보내기",
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    Text(
+                        text = "보드 명령은 서버에서 받으면 자동으로 표시돼요.\n버튼은 서버에 테스트 요청을 보내요.",
+                        color = Color(0xFF6B8295),
+                        fontSize = 12.sp
+                    )
                 }
             }
-
-            Text(
-                text = "보드 명령은 서버에서 수신하면 자동으로 표시됩니다.\n버튼은 서버에 테스트 요청을 보냅니다.",
-                modifier = Modifier.padding(top = 12.dp),
-                color = Color(0xFF6B8295),
-                fontSize = 12.sp,
-                textAlign = TextAlign.Center
-            )
         }
     }
-}
-
-private fun normalizeAppServerUrl(value: String): String {
-    val uri = URI(value.trim())
-    require(uri.scheme == "ws" || uri.scheme == "wss")
-    require(!uri.host.isNullOrBlank() && uri.rawUserInfo == null)
-    require(uri.rawQuery == null && uri.rawFragment == null)
-    require(uri.path.isNullOrEmpty() || uri.path == "/" || uri.path == "/app")
-    require(uri.port == -1 || uri.port in 1..65535)
-    return URI(uri.scheme, null, uri.host, if (uri.port == -1) 8765 else uri.port, "/", null, null).toASCIIString()
 }
 
 @Composable
