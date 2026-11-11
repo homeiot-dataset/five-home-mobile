@@ -214,8 +214,8 @@ class VoiceDemoActivity : Activity() {
     }
 
     private fun showStatus(status: String, guidance: String, busy: Boolean = false) {
-        statusText.text = status
-        guidanceText.text = guidance
+        statusText.text = if (busy) "처리 중" else status
+        guidanceText.text = if (busy) "$status · $guidance" else guidance
         progress.visibility = if (busy) View.VISIBLE else View.GONE
     }
 
