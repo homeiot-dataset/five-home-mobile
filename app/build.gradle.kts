@@ -3,6 +3,19 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+// 백엔드 주소는 저장소 최상위 .env 파일의 BACKEND_URL에서 읽습니다. (.env는 git에 올리지 않음, 예시는 .env.example)
+// 빌드할 때 앱에 고정되므로, 주소를 바꾸면 다시 빌드해야 합니다.
+val backendUrl: String = providers.fileContents(rootProject.layout.projectDirectory.file(".env"))
+    .asText.orElse("").get().let { text ->
+    text.lineSequence()
+        .map { it.trim() }
+        .filter { it.isNotEmpty() && !it.startsWith("#") && it.contains("=") }
+        .associate { it.substringBefore("=").trim() to it.substringAfter("=").trim().trim('"', '\'') }["BACKEND_URL"] ?: ""
+}
+if (backendUrl.isBlank()) {
+    logger.warn(".env에 BACKEND_URL이 없습니다. 앱 설정에서 주소를 입력할 수 있습니다.")
+}
+
 android {
     namespace = "com.fivehome.app"
     compileSdk {
@@ -17,6 +30,7 @@ android {
         versionName = "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        buildConfigField("String", "BACKEND_URL", "\"${backendUrl.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
     }
 
     buildTypes {
@@ -33,6 +47,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 
@@ -53,4 +68,5 @@ dependencies {
     debugImplementation(libs.androidx.compose.ui.test.manifest)
     debugImplementation(libs.androidx.compose.ui.tooling)
     implementation("com.squareup.okhttp3:okhttp:5.3.0")
+    implementation(files("libs/sherpa-onnx-2.0.1.aar"))
 }

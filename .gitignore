@@ -42,3 +42,6 @@ __pycache__/
 *.pyc
 .venv/
 venv/
+
+# Local board backend address
+.env
