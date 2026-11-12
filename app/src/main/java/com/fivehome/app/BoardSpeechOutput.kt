@@ -107,10 +107,8 @@ internal class BoardSpeechOutput(context: Context, private val onStatus: (String
                 val config = GenerationConfig(
                     sid = 0, numSteps = 8, speed = 1.0f, extra = mapOf("lang" to "ko"),
                 )
-                val audio = tts.generateWithConfigAndCallback(
-                    text = text, config = config,
-                    callback = { if (isCurrent(id)) 1 else 0 },
-                )
+                // Avoid the JNI callback lookup, which requires a typed invoke method.
+                val audio = tts.generateWithConfig(text = text, config = config)
                 if (isCurrent(id)) play(audio.samples, audio.sampleRate, id, requestedAt)
             } catch (error: Exception) {
                 playbackFailed(id, error)
