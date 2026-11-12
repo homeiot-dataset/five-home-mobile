@@ -37,7 +37,7 @@ class BoardBackendPanel(private val activity: Activity, parent: LinearLayout) {
 
     val client = BoardBackendClient(
         onConnection = { _, message -> connectionText.text = message; updateButtons() },
-        onResult = { _, success, message ->
+        onResult = { _, success, message, _ ->
             resultText.text = "${if (success) "실행 완료" else "실행 실패 / 확인 필요"}\n$message"
             updateButtons()
         }

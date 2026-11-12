@@ -15,7 +15,7 @@ import java.util.concurrent.TimeUnit
 /** Main-thread API. Only send a command after the command model has returned its DSL. */
 class BoardBackendClient(
     private val onConnection: (Boolean, String) -> Unit,
-    private val onResult: (String, Boolean, String) -> Unit
+    private val onResult: (String, Boolean, String, String?) -> Unit
 ) {
     private val handler = Handler(Looper.getMainLooper())
     private val client = OkHttpClient.Builder()
@@ -61,8 +61,9 @@ class BoardBackendClient(
                 val requestId = data.optString("request_id")
                 val success = data.opt("success") as? Boolean ?: return
                 val message = data.opt("message") as? String ?: return
+                val errorCode = data.opt("error_code") as? String
                 deliver {
-                    if (requestId == pendingRequestId) finish(requestId, success, message)
+                    if (requestId == pendingRequestId) finish(requestId, success, message, errorCode)
                 }
             }
 
@@ -124,17 +125,21 @@ class BoardBackendClient(
         }
         timeout = Runnable {
             if (pendingRequestId == requestId) {
-                finish(requestId, false, "응답 시간 초과. 실제 적용 여부를 확인하세요. 자동 재전송하지 않습니다.")
+                finish(
+                    requestId, false,
+                    "응답 시간 초과. 실제 적용 여부를 확인하세요. 자동 재전송하지 않습니다.",
+                    "TIMEOUT"
+                )
             }
         }.also { handler.postDelayed(it, 15_000L) }
         return requestId
     }
 
-    private fun finish(requestId: String, success: Boolean, message: String) {
+    private fun finish(requestId: String, success: Boolean, message: String, errorCode: String?) {
         timeout?.let { handler.removeCallbacks(it) }
         timeout = null
         pendingRequestId = null
-        onResult(requestId, success, message)
+        onResult(requestId, success, message, errorCode)
     }
 
     private fun connectionLost(message: String) {
@@ -142,7 +147,11 @@ class BoardBackendClient(
         socket = null
         onConnection(false, message)
         pendingRequestId?.let {
-            finish(it, false, "연결이 끊겨 적용 여부를 확인하지 못했습니다. 자동 재전송하지 않습니다.")
+            finish(
+                it, false,
+                "연결이 끊겨 적용 여부를 확인하지 못했습니다. 자동 재전송하지 않습니다.",
+                "CONNECTION_LOST"
+            )
         }
     }
 

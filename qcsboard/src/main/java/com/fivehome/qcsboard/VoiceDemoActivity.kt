@@ -13,11 +13,13 @@ import android.graphics.drawable.RippleDrawable
 import android.graphics.drawable.StateListDrawable
 import android.os.Bundle
 import android.text.InputType
+import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -48,6 +50,7 @@ class VoiceDemoActivity : Activity() {
     private lateinit var backendStatus: TextView
     private lateinit var speechStatus: TextView
     private lateinit var backendSettings: Button
+    private lateinit var voiceTestMode: CheckBox
     private var modelDirectory: File? = null
     private var voiceWorker: Thread? = null
     private lateinit var backend: BoardBackendClient
@@ -65,8 +68,16 @@ class VoiceDemoActivity : Activity() {
                 backendStatus.text = message
                 updateControls()
             },
-            onResult = { _, success, message ->
-                showStatus(if (success) "적용 완료" else "적용 실패 또는 확인 필요", message)
+            onResult = { _, success, message, errorCode ->
+                val status = when {
+                    success -> "적용 완료"
+                    errorCode == "NEED_CONFIRMATION" -> "확인 필요"
+                    errorCode == "PARTIAL_APPLY" -> "일부 적용"
+                    errorCode == "TIMEOUT" || errorCode == "WEB_DISCONNECTED" ||
+                        errorCode == "CONNECTION_LOST" -> "적용 여부 미확인"
+                    else -> "적용 실패"
+                }
+                showStatus(status, message)
                 speech?.speak(message)
                 updateControls()
             }
@@ -171,6 +182,11 @@ class VoiceDemoActivity : Activity() {
             background = RippleDrawable(ColorStateList.valueOf(0x2812365B), buttonFill, null)
         }
         screen.addView(speakButton, row(16, dp(minOf(contentWidth, 360)), dp(58)))
+        voiceTestMode = CheckBox(this).apply {
+            text = "웹 제어 테스트 (규칙 기반)"
+            setTextColor(NAVY)
+        }
+        screen.addView(voiceTestMode, row(4, WRAP_CONTENT))
         backendStatus = label("백엔드 연결 안 됨", 14f, color = MUTED).apply {
             gravity = Gravity.CENTER
         }
@@ -244,6 +260,7 @@ class VoiceDemoActivity : Activity() {
 
     private fun captureVoice(directory: File) {
         if (isBusy() || isFinishing || isDestroyed) return
+        val useVoiceTestMode = voiceTestMode.isChecked
         speech?.stop()
         showStatus("마이크 확인 중", "보드에 연결된 USB 마이크를 확인하고 있어요.", busy = true)
         recognizedText.text = "인식 결과를 기다리고 있어요."
@@ -268,7 +285,7 @@ class VoiceDemoActivity : Activity() {
                         showFailure("음성 인식 실패", "음성을 인식하지 못했어요. 다시 말해 주세요.")
                     }
                 } else {
-                    handleRecognizedText(transcript)
+                    handleRecognizedText(transcript, useVoiceTestMode)
                 }
             } catch (error: InterruptedException) {
                 Thread.currentThread().interrupt()
@@ -288,24 +305,31 @@ class VoiceDemoActivity : Activity() {
         updateControls()
     }
 
-    // Runs lazily on the STT worker. Return the team's real local runtime adapter here.
-    private fun createCommandModel(): CommandModel? = null
-
-    private fun handleRecognizedText(text: String) {
+    private fun handleRecognizedText(text: String, useVoiceTestMode: Boolean) {
         updateScreen {
             recognizedText.text = text
+            if (backend.connected) {
+                try {
+                    if (!backend.sendSttResult(text)) Log.w("FiveHomeVoiceDemo", "STT result was not queued")
+                } catch (error: Exception) {
+                    Log.w("FiveHomeVoiceDemo", "STT result could not be sent", error)
+                }
+            }
             showStatus("명령 해석 중", "인식 문장에서 제어 명령을 만들고 있어요.", busy = true)
         }
         if (Thread.currentThread().isInterrupted) throw InterruptedException()
         try {
-            val model = commandModel
-            if (model == null) {
+            val dsl = if (useVoiceTestMode) {
+                VoiceTestCommands.toDsl(text)
+            } else {
+                commandModel?.infer(text)?.trim()
+            }
+            if (dsl == null) {
                 updateScreen {
-                    showStatus("음성 인식 완료", "기기를 제어하려면 QCS 명령 모델을 연결해 주세요.")
+                    showStatus("음성 인식 완료", "E7 모델 연결 전에는 ‘웹 제어 테스트’로 웹 적용을 시험할 수 있어요.")
                 }
                 return
             }
-            val dsl = model.infer(text).trim()
             check(dsl.isNotEmpty()) { "명령 모델이 빈 결과를 반환했어요." }
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
             updateScreen { sendCommand(text, dsl) }
@@ -341,6 +365,7 @@ class VoiceDemoActivity : Activity() {
         speakButton.text = if (busy) "처리 중…" else "말하기"
         speakButton.isEnabled = modelDirectory != null && !busy
         backendSettings.isEnabled = !busy
+        voiceTestMode.isEnabled = !busy
     }
 
     private fun showStatus(status: String, guidance: String, busy: Boolean = false) {

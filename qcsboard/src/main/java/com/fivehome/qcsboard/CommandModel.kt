@@ -1,6 +1,12 @@
 package com.fivehome.qcsboard
 
 internal fun interface CommandModel {
-    /** Called on the voice worker. Return the model's DSL without prose or Markdown. */
+    /** Called on the voice worker with the STT transcript. Return one complete DSL command. */
     fun infer(recognizedText: String): String
 }
+
+/**
+ * Entry point for the QCS E7 runtime. The runtime adapter owns model loading, the E7 prompt
+ * and tokenization. Its output is sent to the backend for DSL parsing and validation.
+ */
+internal fun createCommandModel(): CommandModel? = null
