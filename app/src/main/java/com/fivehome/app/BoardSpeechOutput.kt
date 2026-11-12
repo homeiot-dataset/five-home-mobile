@@ -1,96 +1,214 @@
 package com.fivehome.app
 
 import android.content.Context
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
 import android.os.Handler
 import android.os.Looper
-import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
-import java.util.Locale
+import android.os.SystemClock
+import android.util.Log
+import com.k2fsa.sherpa.onnx.GenerationConfig
+import com.k2fsa.sherpa.onnx.OfflineTts
+import com.k2fsa.sherpa.onnx.OfflineTtsConfig
+import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
+import com.k2fsa.sherpa.onnx.OfflineTtsSupertonicModelConfig
+import java.io.File
+import java.util.concurrent.Executors
 
-/** Main-thread API for the board's installed offline Korean TTS voice. */
+/** Main-thread entry points for Korean Supertonic 3 synthesis on the board. */
 internal class BoardSpeechOutput(context: Context, private val onStatus: (String) -> Unit) {
-    private val handler = Handler(Looper.getMainLooper())
-    private var closed = false
-    private var activeUtterance: String? = null
-    private var sequence = 0L
-    var isReady = false
+    private companion object {
+        const val TAG = "FiveHomeTTS"
+        const val READY = "한국어 TTS 준비됨"
+        const val CHANNEL = AudioFormat.CHANNEL_OUT_MONO
+        const val PCM_ENCODING = AudioFormat.ENCODING_PCM_FLOAT
+        const val AUDIO_POLL_MS = 10L
+        const val PLAYBACK_GRACE_MS = 4_000L
+    }
+
+    private val main = Handler(Looper.getMainLooper())
+    private val worker = Executors.newSingleThreadExecutor()
+    private val modelDirectory = context.getExternalFilesDir(null)?.let { File(it, "tts") }
+
+    // The executor owns the native model and playback. The main thread invalidates stale work.
+    private var engine: OfflineTts? = null
+    private var loadStatus = "TTS 준비 중"
+    @Volatile private var generation = 0L
+    @Volatile private var closed = false
+    @Volatile var isReady = false
         private set
 
-    private val engine = TextToSpeech(context.applicationContext) { result ->
-        handler.post {
-            if (!closed) initialize(result)
+    init {
+        postStatus(loadStatus)
+        worker.execute { loadModel() }
+    }
+
+    private fun loadModel() {
+        if (closed) return
+        try {
+            val dir = checkNotNull(modelDirectory) { "앱의 TTS 저장 경로를 열 수 없어요." }
+            val model = OfflineTtsSupertonicModelConfig(
+                durationPredictor = File(dir, "duration_predictor.int8.onnx").absolutePath,
+                textEncoder = File(dir, "text_encoder.int8.onnx").absolutePath,
+                vectorEstimator = File(dir, "vector_estimator.int8.onnx").absolutePath,
+                vocoder = File(dir, "vocoder.int8.onnx").absolutePath,
+                ttsJson = File(dir, "tts.json").absolutePath,
+                unicodeIndexer = File(dir, "unicode_indexer.bin").absolutePath,
+                voiceStyle = File(dir, "voice.bin").absolutePath,
+            )
+            val missing = listOf(
+                model.durationPredictor, model.textEncoder, model.vectorEstimator, model.vocoder,
+                model.ttsJson, model.unicodeIndexer, model.voiceStyle,
+            ).map(::File).filterNot { it.isFile && it.length() > 0 }
+            check(missing.isEmpty()) { "TTS 모델 없음: ${missing.joinToString { it.name }}" }
+
+            val loaded = OfflineTts(config = OfflineTtsConfig(
+                model = OfflineTtsModelConfig(supertonic = model, numThreads = 4, provider = "cpu"),
+            ))
+            if (closed) {
+                loaded.release()
+                return
+            }
+            engine = loaded
+            loadStatus = READY
+            main.post {
+                if (!closed) {
+                    isReady = true
+                    reportStatus(READY)
+                }
+            }
+        } catch (error: Exception) {
+            modelFailed(error)
+        } catch (error: LinkageError) {
+            modelFailed(error)
         }
     }
 
-    private fun initialize(result: Int) {
-        if (result != TextToSpeech.SUCCESS) {
-            onStatus("TTS 초기화 실패 · 보드에 음성 합성 엔진을 설치해 주세요.")
-            return
-        }
-        val voice = engine.voices.orEmpty().firstOrNull {
-            it.locale.language == Locale.KOREAN.language &&
-                !it.isNetworkConnectionRequired &&
-                it.features?.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) != true
-        }
-        if (voice == null || engine.setVoice(voice) != TextToSpeech.SUCCESS) {
-            onStatus("오프라인 한국어 음성 없음 · 보드 TTS 설정에서 음성을 설치해 주세요.")
-            return
-        }
-        val listenerResult = engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(utteranceId: String) =
-                reportProgress(utteranceId, "음성 안내 재생 중")
-
-            override fun onDone(utteranceId: String) =
-                reportProgress(utteranceId, "음성 안내 재생 완료", finished = true)
-
-            @Deprecated("TTS engines may use the legacy error callback")
-            override fun onError(utteranceId: String) =
-                reportProgress(utteranceId, "음성 안내 재생 실패", finished = true)
-
-            override fun onError(utteranceId: String, errorCode: Int) =
-                reportProgress(utteranceId, "음성 안내 재생 실패 (오류 $errorCode)", finished = true)
-        })
-        if (listenerResult != TextToSpeech.SUCCESS) {
-            onStatus("TTS 재생 상태를 확인할 수 없어요.")
-            return
-        }
-        isReady = true
-        onStatus("오프라인 한국어 TTS 준비됨")
+    private fun modelFailed(error: Throwable) {
+        Log.e(TAG, "Supertonic 모델을 열 수 없어요.", error)
+        loadStatus = "TTS 준비 실패 · ${error.message ?: "라이브러리를 확인해 주세요."}"
+        postStatus(loadStatus)
     }
 
     fun speak(text: String) {
-        if (!isReady || closed || text.isBlank()) return
-        val id = "qcs-voice-${++sequence}"
-        activeUtterance = id
-        if (engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, id) == TextToSpeech.SUCCESS) {
-            onStatus("음성 안내 준비 중")
-        } else {
-            activeUtterance = null
-            onStatus("음성 안내 요청 실패")
+        if (closed || text.isBlank()) return
+        val id = ++generation
+        val requestedAt = SystemClock.elapsedRealtime()
+        worker.execute {
+            if (!isCurrent(id)) return@execute
+            val tts = engine
+            if (tts == null) {
+                postStatus(loadStatus, id)
+                return@execute
+            }
+            try {
+                postStatus("음성 안내 합성 중", id)
+                val config = GenerationConfig(
+                    sid = 0, numSteps = 8, speed = 1.0f, extra = mapOf("lang" to "ko"),
+                )
+                val audio = tts.generateWithConfigAndCallback(
+                    text = text, config = config,
+                    callback = { if (isCurrent(id)) 1 else 0 },
+                )
+                if (isCurrent(id)) play(audio.samples, audio.sampleRate, id, requestedAt)
+            } catch (error: Exception) {
+                playbackFailed(id, error)
+            } catch (error: LinkageError) {
+                playbackFailed(id, error)
+            }
         }
     }
 
-    private fun reportProgress(id: String, status: String, finished: Boolean = false) {
-        handler.post {
-            if (closed || id != activeUtterance) return@post
-            if (finished) activeUtterance = null
-            onStatus(status)
+    private fun play(samples: FloatArray, sampleRate: Int, id: Long, requestedAt: Long) {
+        check(samples.isNotEmpty() && sampleRate > 0) { "생성된 음성이 비어 있어요." }
+        val minBytes = AudioTrack.getMinBufferSize(sampleRate, CHANNEL, PCM_ENCODING)
+        check(minBytes > 0) { "음성 출력 버퍼를 만들 수 없어요. ($minBytes)" }
+        val track = AudioTrack.Builder()
+            .setAudioAttributes(AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build())
+            .setAudioFormat(AudioFormat.Builder()
+                .setEncoding(PCM_ENCODING)
+                .setSampleRate(sampleRate)
+                .setChannelMask(CHANNEL)
+                .build())
+            .setTransferMode(AudioTrack.MODE_STREAM)
+            .setBufferSizeInBytes(minBytes)
+            .build()
+        try {
+            check(track.state == AudioTrack.STATE_INITIALIZED) { "음성 출력을 시작할 수 없어요." }
+            if (!isCurrent(id)) return
+            track.play()
+
+            val deadline = SystemClock.elapsedRealtime() +
+                samples.size * 1_000L / sampleRate + PLAYBACK_GRACE_MS
+            var written = 0
+            while (written < samples.size && isCurrent(id)) {
+                check(SystemClock.elapsedRealtime() < deadline) { "음성 출력 시간이 초과됐어요." }
+                val count = track.write(samples, written, samples.size - written, AudioTrack.WRITE_NON_BLOCKING)
+                check(count >= 0) { "음성 출력 오류 ($count)" }
+                if (count > 0 && written == 0) {
+                    Log.i(TAG, "첫 오디오 전송까지 ${SystemClock.elapsedRealtime() - requestedAt}ms")
+                    postStatus("음성 안내 재생 중", id)
+                }
+                written += count
+                if (count == 0) Thread.sleep(AUDIO_POLL_MS)
+            }
+            // A successful write queues samples. Wait until the final frame actually plays.
+            while (isCurrent(id) && track.playbackHeadPosition < written) {
+                check(SystemClock.elapsedRealtime() < deadline) { "음성 재생 시간이 초과됐어요." }
+                Thread.sleep(AUDIO_POLL_MS)
+            }
+            if (isCurrent(id)) postStatus("음성 안내 재생 완료", id)
+        } finally {
+            try {
+                if (track.playState == AudioTrack.PLAYSTATE_PLAYING) track.pause()
+                track.flush()
+            } catch (error: IllegalStateException) {
+                Log.w(TAG, "음성 출력을 정리하지 못했어요.", error)
+            } finally {
+                track.release()
+            }
         }
+    }
+
+    private fun playbackFailed(id: Long, error: Throwable) {
+        if (!isCurrent(id)) return
+        Log.e(TAG, "음성 안내 재생 실패", error)
+        postStatus("음성 안내 재생 실패 · ${error.message ?: "음성 출력을 확인해 주세요."}", id)
     }
 
     fun stop() {
-        if (closed || activeUtterance == null) return
-        activeUtterance = null
-        engine.stop()
-        onStatus("오프라인 한국어 TTS 준비됨")
+        if (closed) return
+        val id = ++generation
+        if (isReady) postStatus(READY, id)
     }
 
     fun close() {
         if (closed) return
         closed = true
         isReady = false
-        activeUtterance = null
-        engine.stop()
-        engine.shutdown()
+        generation++
+        worker.execute {
+            engine?.release()
+            engine = null
+        }
+        worker.shutdown()
+    }
+
+    private fun isCurrent(id: Long) = !closed && id == generation
+
+    private fun postStatus(message: String, id: Long? = null) {
+        main.post {
+            if (closed || (id != null && !isCurrent(id))) return@post
+            reportStatus(message)
+        }
+    }
+
+    private fun reportStatus(message: String) {
+        Log.i(TAG, message)
+        onStatus(message)
     }
 }
