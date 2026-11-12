@@ -28,6 +28,7 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import java.io.File
+import java.util.UUID
 import kotlin.concurrent.thread
 import kotlin.math.roundToInt
 
@@ -306,11 +307,15 @@ class VoiceDemoActivity : Activity() {
     }
 
     private fun handleRecognizedText(text: String, useVoiceTestMode: Boolean) {
+        val normalizedText = KoreanTextNormalizer.normalize(text)
+        val requestId = UUID.randomUUID().toString()
         updateScreen {
-            recognizedText.text = text
+            recognizedText.text = normalizedText.ifBlank { text }
             if (backend.connected) {
                 try {
-                    if (!backend.sendSttResult(text)) Log.w("FiveHomeVoiceDemo", "STT result was not queued")
+                    if (!backend.sendSttResult(text, normalizedText, requestId)) {
+                        Log.w("FiveHomeVoiceDemo", "STT result was not queued")
+                    }
                 } catch (error: Exception) {
                     Log.w("FiveHomeVoiceDemo", "STT result could not be sent", error)
                 }
@@ -322,7 +327,10 @@ class VoiceDemoActivity : Activity() {
             val dsl = if (useVoiceTestMode) {
                 VoiceTestCommands.toDsl(text)
             } else {
-                commandModel?.infer(text)?.trim()
+                commandModel?.let { model ->
+                    check(normalizedText.isNotBlank()) { "전처리 후 모델에 전달할 문장이 없어요." }
+                    model.infer(normalizedText).trim()
+                }
             }
             if (dsl == null) {
                 updateScreen {
@@ -332,7 +340,7 @@ class VoiceDemoActivity : Activity() {
             }
             check(dsl.isNotEmpty()) { "명령 모델이 빈 결과를 반환했어요." }
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
-            updateScreen { sendCommand(text, dsl) }
+            updateScreen { sendCommand(text, dsl, requestId) }
         } catch (error: InterruptedException) {
             throw error
         } catch (error: Exception) {
@@ -342,14 +350,14 @@ class VoiceDemoActivity : Activity() {
         }
     }
 
-    private fun sendCommand(text: String, dsl: String) {
+    private fun sendCommand(text: String, dsl: String, requestId: String) {
         if (!backend.connected) {
             showStatus("백엔드 연결 필요", "백엔드 설정에서 서버에 연결한 뒤 다시 말해 주세요.")
             return
         }
         try {
             speech?.stop()
-            backend.sendCommand(text, dsl)
+            backend.sendCommand(text, dsl, requestId)
             showStatus("적용 중", "웹 시뮬레이터의 적용 결과를 기다리고 있어요.", busy = true)
         } catch (error: Exception) {
             showStatus("명령 전송 실패", error.message ?: "백엔드 연결을 확인해 주세요.")

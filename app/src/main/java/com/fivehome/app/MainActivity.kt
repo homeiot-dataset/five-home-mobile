@@ -122,6 +122,7 @@ fun FiveHomeScreen() {
         }
         val mainHandler = Handler(Looper.getMainLooper())
         var disposed = false
+        val normalizedByRequest = linkedMapOf<String, String>()
 
         fun updateUi(action: () -> Unit) {
             mainHandler.post {
@@ -187,9 +188,23 @@ fun FiveHomeScreen() {
                             return
                         }
                         "stt_result" -> {
-                            val recognizedText = data.opt("recognized_text") as? String
-                            if (!recognizedText.isNullOrBlank()) {
-                                updateUi { query = recognizedText }
+                            val requestId = (data.opt("request_id") as? String).orEmpty()
+                            val normalizedText = (data.opt("normalized_text") as? String)
+                                ?.takeIf { it.isNotBlank() }
+                            val displayText = normalizedText ?: (data.opt("recognized_text") as? String)
+                            if (!displayText.isNullOrBlank()) {
+                                updateUi {
+                                    if (requestId in finishedRequestIds) return@updateUi
+                                    if (requestId.isNotBlank() && normalizedText != null) {
+                                        normalizedByRequest[requestId] = normalizedText
+                                        if (normalizedByRequest.size > 100) {
+                                            normalizedByRequest.remove(normalizedByRequest.keys.first())
+                                        }
+                                    }
+                                    if (activeRequestId == null || activeRequestId == requestId) {
+                                        query = displayText
+                                    }
+                                }
                             }
                             return
                         }
@@ -224,16 +239,21 @@ fun FiveHomeScreen() {
                         val newRequest = activeRequestId == null
                         if (newRequest) {
                             activeRequestId = requestId
-                            query = "인식된 문장을 기다리고 있어요."
                         }
 
                         status = statusLabel
-                        // 뒤 단계에서 빈 문장이 와도 앞에서 받은 인식 문장을 유지합니다.
-                        if (recognizedText.isNotBlank()) query = recognizedText
+                        // 보드의 전처리 문장은 같은 요청의 진행·완료 메시지에서도 유지합니다.
+                        val displayText = normalizedByRequest[requestId] ?: recognizedText
+                        if (displayText.isNotBlank()) {
+                            query = displayText
+                        } else if (newRequest) {
+                            query = "인식된 문장을 기다리고 있어요."
+                        }
                         aiResponse = message.ifBlank { statusLabel }
                         running = !terminal
 
                         if (terminal) {
+                            normalizedByRequest.remove(requestId)
                             rememberFinishedRequest(requestId)
                             activeRequestId = null
                         }

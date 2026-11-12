@@ -3,7 +3,7 @@ package com.fivehome.qcsboard
 /** Converts numeric STT output to the Hangul form used by the command model. */
 object KoreanTextNormalizer {
     private val numberPattern = Regex(
-        "([+-]?(?:\\d{1,3}(?:,\\d{3})+|\\d+))(?:\\.(\\d+))?(%|℃|°C|°)?(킬로미터|센티미터|밀리미터|킬로그램|퍼센트|미터|그램|리터|와트|볼트|도|번|층|호|개|명|분|초|시|년|월|일|주|대|살|평|원)?"
+        "([+-]?(?:\\d{1,3}(?:,\\d{3})+|\\d+))(?:\\.(\\d+))?(?:[ \\t]*(%|℃|°[Cc]?))?(킬로미터|센티미터|밀리미터|킬로그램|퍼센트|미터|그램|리터|와트|볼트|도|번|층|호|개|명|분|초|시|년|월|일|주|대|살|평|원)?"
     )
     private val punctuationPattern = Regex("[\\p{P}\\p{S}]")
     private val whitespacePattern = Regex("\\s+")
@@ -60,8 +60,7 @@ object KoreanTextNormalizer {
 
             when (symbol) {
                 "%" -> words.add("퍼센트")
-                "℃", "°C" -> words.add("도씨")
-                "°" -> words.add("도")
+                "℃", "°C", "°c", "°" -> words.add("도")
             }
             if (unit.isNotEmpty()) words.add(unit)
 

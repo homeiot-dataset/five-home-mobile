@@ -85,16 +85,19 @@ class BoardBackendClient(
     }
 
     /** Send the actual STT text without LLM or device control. */
-    fun sendSttResult(recognizedText: String): Boolean {
+    fun sendSttResult(
+        recognizedText: String,
+        normalizedText: String,
+        requestId: String = UUID.randomUUID().toString()
+    ): Boolean {
         checkMainThread()
         check(connected && !destroyed) { "먼저 백엔드에 연결하세요." }
         require(recognizedText.isNotBlank()) { "인식 문장이 비어 있습니다." }
 
-        val normalizedText = KoreanTextNormalizer.normalize(recognizedText)
         val request = JSONObject()
             .put("type", "stt_result")
             .put("schema_version", "1.0")
-            .put("request_id", UUID.randomUUID().toString())
+            .put("request_id", requestId)
             .put("recognized_text", recognizedText)
             .put("normalized_text", normalizedText)
 
@@ -102,13 +105,16 @@ class BoardBackendClient(
     }
 
     /** Does not invent a command from STT text, retry, or report execution before the web ACK. */
-    fun sendCommand(recognizedText: String, dsl: String): String {
+    fun sendCommand(
+        recognizedText: String,
+        dsl: String,
+        requestId: String = UUID.randomUUID().toString()
+    ): String {
         checkMainThread()
         check(connected && !destroyed) { "먼저 백엔드에 연결하세요." }
         check(pendingRequestId == null) { "앞선 명령의 처리 결과를 기다리는 중입니다." }
         require(recognizedText.isNotBlank()) { "인식 문장이 비어 있습니다." }
         require(dsl.isNotBlank()) { "명령 모델의 DSL 출력이 필요합니다." }
-        val requestId = UUID.randomUUID().toString()
         val request = JSONObject()
             .put("type", "command_request")
             .put("schema_version", "1.0")

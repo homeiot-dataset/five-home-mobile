@@ -87,11 +87,12 @@ class BoardBackendPanel(private val activity: Activity, parent: LinearLayout) {
         activity.runOnUiThread {
             if (!closed) {
                 val displayText = KoreanTextNormalizer.forDisplay(text)
+                val normalizedText = KoreanTextNormalizer.normalize(text)
                 recognizedText.setText(displayText)
                 normalizedPreview.text = if (text.isBlank()) {
                     "LLM 입력용 변환: (인식 결과 없음)"
                 } else {
-                    "LLM 입력용 변환: ${KoreanTextNormalizer.normalize(text)}"
+                    "LLM 입력용 변환: $normalizedText"
                 }
                 // Never pair an earlier model output with a newly recognized sentence.
                 dslText.setText("")
@@ -100,7 +101,7 @@ class BoardBackendPanel(private val activity: Activity, parent: LinearLayout) {
                         "STT 인식 완료. 백엔드 미연결: 전송하지 않았습니다."
                     } else {
                         try {
-                            if (client.sendSttResult(displayText)) {
+                            if (client.sendSttResult(displayText, normalizedText)) {
                                 "STT 문장 전송 요청 완료: $displayText"
                             } else {
                                 "STT 전송 실패: 백엔드 연결을 확인하세요."

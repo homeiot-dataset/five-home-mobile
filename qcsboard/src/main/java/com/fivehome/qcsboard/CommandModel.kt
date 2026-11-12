@@ -1,8 +1,8 @@
 package com.fivehome.qcsboard
 
 internal fun interface CommandModel {
-    /** Called on the voice worker with the STT transcript. Return one complete DSL command. */
-    fun infer(recognizedText: String): String
+    /** Called on the voice worker with the normalized STT transcript. Return one complete DSL command. */
+    fun infer(normalizedText: String): String
 }
 
 /**
