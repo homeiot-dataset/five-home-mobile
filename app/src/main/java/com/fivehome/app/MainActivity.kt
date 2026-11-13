@@ -240,54 +240,14 @@ class MainActivity : ComponentActivity() {
     private fun FiveHomeScreen() {
         var settingsOpen by remember { mutableStateOf(false) }
         val busy = voiceBusy || waitingForResult
-        Surface(color = Background, modifier = Modifier.fillMaxSize()) {
-            BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().padding(20.dp)) {
-                val robotSize = (maxHeight * 0.46f).coerceIn(80.dp, 220.dp)
-                Row(
-                    modifier = Modifier.fillMaxSize(),
-                    horizontalArrangement = Arrangement.spacedBy(24.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(
-                        modifier = Modifier.weight(0.42f).verticalScroll(rememberScrollState()),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text("FIVE HOME", color = Navy, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-                        Text(connectionText, color = Muted, fontSize = 14.sp)
-                        webConnected?.let { Text(if (it) "웹 연결됨" else "웹 연결 끊김", color = Muted) }
-                        RobotAvatar(robotMoodFor(status), robotSize)
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                            if (busy) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 3.dp)
-                            Text(status, color = Navy, fontSize = 26.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                    Column(
-                        modifier = Modifier.weight(0.58f).verticalScroll(rememberScrollState()),
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Card(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(22.dp),
-                            colors = CardDefaults.cardColors(containerColor = Color.White)
-                        ) {
-                            Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                ResultSection("들은 말", query.ifBlank { "아직 입력된 음성이 없어요." })
-                                HorizontalDivider()
-                                ResultSection("AI 응답", response)
-                            }
-                        }
-                        Button(onClick = ::startVoice, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 58.dp)) {
-                            Text("말하기", fontSize = 20.sp)
-                        }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            TextButton(onClick = { settingsOpen = true }, enabled = !busy) { Text("설정") }
-                            if (ttsStatus.isNotBlank()) Text(ttsStatus, color = Muted, fontSize = 12.sp)
-                        }
-                    }
-                }
-            }
-        }
+        FiveHomeContent(
+            status = status,
+            query = query,
+            response = response,
+            busy = busy,
+            onSpeak = ::startVoice,
+            onOpenSettings = { settingsOpen = true }
+        )
         if (settingsOpen) {
             var input by remember { mutableStateOf(serverUrl) }
             var error by remember { mutableStateOf<String?>(null) }
@@ -297,8 +257,13 @@ class MainActivity : ComponentActivity() {
             AlertDialog(
                 onDismissRequest = { settingsOpen = false },
                 title = { Text("백엔드 설정") },
+                shape = FiveHomeCardShape,
+                containerColor = MaterialTheme.colorScheme.surface,
                 text = {
-                    Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Column(
+                        Modifier.verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
                         OutlinedTextField(
                             value = input,
                             onValueChange = {
@@ -308,15 +273,27 @@ class MainActivity : ComponentActivity() {
                             label = { Text("백엔드 주소") },
                             placeholder = { Text("ws://192.168.0.10:8765/board") },
                             singleLine = true,
+                            shape = FiveHomeControlShape,
                             isError = error != null,
                             supportingText = { error?.let { Text(it) } }
                         )
+                        if (serverUrl.isNotBlank()) {
+                            if (connectionText.isNotBlank()) {
+                                Text(connectionText, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            webConnected?.let {
+                                Text(
+                                    if (it) "웹 연결됨" else "웹 연결 끊김",
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
                         if (BuildConfig.DEBUG) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Checkbox(checked = testMode, onCheckedChange = { testMode = it })
                                 Text("웹 제어 테스트")
                             }
-                            Text("임시 모델의 기본 명령은 에어컨 25도예요.", color = Muted)
+                            Text("임시 모델의 기본 명령은 에어컨 25도예요.", color = MaterialTheme.colorScheme.onSurfaceVariant)
                             TextButton(
                                 enabled = !demoBusy,
                                 onClick = {
@@ -337,7 +314,7 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                             ) { Text("서버 테스트") }
-                            if (demoMessage.isNotBlank()) Text(demoMessage, color = Muted)
+                            if (demoMessage.isNotBlank()) Text(demoMessage, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 },
@@ -356,10 +333,4 @@ class MainActivity : ComponentActivity() {
             )
         }
     }
-}
-
-@Composable
-private fun ResultSection(label: String, content: String) {
-    Text(label, color = Teal, fontWeight = FontWeight.Bold)
-    Text(content, color = Navy, fontSize = 19.sp)
 }
