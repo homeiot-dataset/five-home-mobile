@@ -49,6 +49,13 @@ android {
         compose = true
         buildConfig = true
     }
+    // 명령 모델(Genie/QNN HTP) 라이브러리는 압축하지 않고 설치 폴더에 풀어 둔다.
+    // HTP 스켈레톤(libQnnHtpV68Skel.so)을 DSP가 파일 경로로 읽기 때문이다.
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
 }
 
 dependencies {

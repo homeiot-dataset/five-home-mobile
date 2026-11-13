@@ -15,6 +15,12 @@ internal object BoardSenseVoice {
     private const val SAMPLE_RATE = 16_000
     private const val NO_SPEECH_TIMEOUT_MS = 3_000L
 
+    // VAD 는 말소리라고 판단하기까지 시간이 걸려 "블라인드", "밖에서", "햇빛"처럼 ㅂ·ㅎ 같은 약한 소리로
+    // 시작하면 첫 음절을 잘라 먹는다(11-14 실테스트). 그래서 VAD 가 잡은 구간보다 앞쪽 소리를 조금 더 붙여
+    // STT 에 넘긴다(pre-roll). 뒤쪽도 말끝이 잘리지 않게 약간 붙인다.
+    private const val PRE_ROLL_SAMPLES = SAMPLE_RATE * 4 / 10   // 0.4초
+    private const val POST_ROLL_SAMPLES = SAMPLE_RATE * 2 / 10  // 0.2초
+
     fun recognize(
         context: Context,
         directory: File,
@@ -44,6 +50,9 @@ internal object BoardSenseVoice {
         try {
             var heardSpeech = false
             var noSpeechDeadline = 0L
+            // VAD 에 넣은 소리를 그대로 모아 둔다. 구간의 start 는 이 배열 기준 샘플 위치다. (최대 수십 초, 수 MB)
+            var recorded = FloatArray(SAMPLE_RATE * 4)
+            var recordedSize = 0
             BoardAudioRecorder.recordUsbMic(
                 context,
                 onRecording = {
@@ -53,6 +62,11 @@ internal object BoardSenseVoice {
                 checkActive = checkActive,
                 keepListening = { heardSpeech || SystemClock.elapsedRealtime() < noSpeechDeadline }
             ) { window ->
+                if (recordedSize + window.size > recorded.size) {
+                    recorded = recorded.copyOf(maxOf(recorded.size * 2, recordedSize + window.size))
+                }
+                window.copyInto(recorded, recordedSize)
+                recordedSize += window.size
                 vad.acceptWaveform(window)
                 val finished = !vad.empty()
                 heardSpeech = heardSpeech || vad.isSpeechDetected() || finished
@@ -80,7 +94,12 @@ internal object BoardSenseVoice {
                     checkActive()
                     val stream = recognizer.createStream()
                     try {
-                        stream.acceptWaveform(vad.front().samples, SAMPLE_RATE)
+                        val segment = vad.front()
+                        val start = segment.start.toInt()
+                        val from = (start - PRE_ROLL_SAMPLES).coerceIn(0, recordedSize)
+                        val to = (start + segment.samples.size + POST_ROLL_SAMPLES).coerceIn(from, recordedSize)
+                        val audio = if (to > from) recorded.copyOfRange(from, to) else segment.samples
+                        stream.acceptWaveform(audio, SAMPLE_RATE)
                         recognizer.decode(stream)
                         val text = recognizer.getResult(stream).text.trim()
                         if (text.isNotBlank()) parts.add(text)

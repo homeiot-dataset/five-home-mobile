@@ -115,7 +115,7 @@ class MainActivity : ComponentActivity() {
             onWebConnection = { webConnected = it }
         )
         speech = BoardSpeechOutput(this) { ttsStatus = it }
-        model = lifecycleScope.async(Dispatchers.Default) { createCommandModel() }
+        model = lifecycleScope.async(Dispatchers.Default) { createCommandModel(applicationContext) }
         modelDirectory = getExternalFilesDir(null)?.let { File(it, "stt") }
         modelDirectory?.mkdirs()
         serverUrl = preferences.getString("url", null) ?: BuildConfig.BACKEND_URL
@@ -256,17 +256,7 @@ class MainActivity : ComponentActivity() {
                         Text("FIVE HOME", color = Navy, fontSize = 26.sp, fontWeight = FontWeight.Bold)
                         Text(connectionText, color = Muted, fontSize = 14.sp)
                         webConnected?.let { Text(if (it) "웹 연결됨" else "웹 연결 끊김", color = Muted) }
-                        Box(
-                            Modifier.size(robotSize).background(Color(0xFFE0F5F1), CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Image(
-                                painter = painterResource(R.drawable.robot),
-                                contentDescription = "스마트홈 안내 로봇",
-                                modifier = Modifier.size(robotSize * 0.86f),
-                                contentScale = ContentScale.Fit
-                            )
-                        }
+                        RobotAvatar(robotMoodFor(status), robotSize)
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                             if (busy) CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 3.dp)
                             Text(status, color = Navy, fontSize = 26.sp, fontWeight = FontWeight.Bold)

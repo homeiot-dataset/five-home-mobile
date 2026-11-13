@@ -32,6 +32,9 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- 명령 모델(QNN HTP)이 NPU와 통신하는 제조사 라이브러리. Android 12+ 는 선언해야 앱에서 열 수 있다. -->
+        <uses-native-library android:name="libcdsprpc.so" android:required="false" />
     </application>
 
 </manifest>
