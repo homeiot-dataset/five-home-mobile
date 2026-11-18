@@ -51,10 +51,11 @@ internal fun robotMoodFor(status: String): RobotMood = when (status) {
     else -> RobotMood.IDLE   // 대기 중, 인식 완료 등
 }
 
-private val RobotTeal = Color(0xFF00817C)
-private val RobotMint = Color(0xFFE0F5F1)
-private val RobotGreen = Color(0xFF2E9E5B)
-private val RobotAmber = Color(0xFFE39B1B)
+// 웹 시뮬레이터 색 토큰: --cool(처리·듣기), 흰 바탕 원, --ok(완료), --lamp(확인·실패)
+private val RobotTeal = Color(0xFF2F74B5)
+private val RobotMint = Color(0xF2FFFFFF)
+private val RobotGreen = Color(0xFF2B8A57)
+private val RobotAmber = Color(0xFFD98A1E)
 
 @Composable
 internal fun RobotAvatar(mood: RobotMood, size: Dp) {

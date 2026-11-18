@@ -24,8 +24,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
@@ -64,16 +67,13 @@ import java.io.File
 import java.util.UUID
 import kotlin.coroutines.coroutineContext
 
-private val Teal = Color(0xFF00817C)
-private val Navy = Color(0xFF12365B)
-private val Background = Color(0xFFF5FAFA)
-private val Muted = Color(0xFF526D80)
 private const val END_MARKER = "<five_end>"
 
 class MainActivity : ComponentActivity() {
     private val preferences by lazy { getSharedPreferences("backend", MODE_PRIVATE) }
     private var serverUrl by mutableStateOf("")
     private var connectionText by mutableStateOf("백엔드 주소 없음")
+    private var backendConnected by mutableStateOf(false)
     private var webConnected by mutableStateOf<Boolean?>(null)
     private var query by mutableStateOf("아직 입력된 음성이 없어요.")
     private var response by mutableStateOf("말하기를 누르고 음성 명령을 말해 주세요.")
@@ -95,6 +95,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         backend = BoardBackendClient(
             onConnection = { connected, message ->
+                backendConnected = connected
                 connectionText = if (connected) "백엔드 연결됨" else message
                 if (!connected) webConnected = null
             },
@@ -125,7 +126,8 @@ class MainActivity : ComponentActivity() {
             connectionText = "백엔드 주소 확인 필요"
         }
         setContent {
-            MaterialTheme(colorScheme = lightColorScheme(primary = Teal, background = Background, surface = Color.White)) {
+            // 웹 시뮬레이터와 같은 색·글꼴 (FiveHomeScreen.kt). 보드는 밝은 화면으로 고정한다.
+            FiveHomeWebTheme(dark = false) {
                 FiveHomeScreen()
             }
         }
@@ -245,6 +247,9 @@ class MainActivity : ComponentActivity() {
             query = query,
             response = response,
             busy = busy,
+            backendConnected = backendConnected,
+            webConnected = webConnected,
+            ttsStatus = ttsStatus,
             onSpeak = ::startVoice,
             onOpenSettings = { settingsOpen = true }
         )
@@ -318,17 +323,29 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 },
+                // 웹 .conn-box 처럼: 진한 단색 "연결" 버튼 + 옅은 회색 보조 버튼
                 confirmButton = {
-                    TextButton(onClick = {
-                        error = updateServer(input)
-                        if (error == null) settingsOpen = false
-                    }) { Text("연결") }
+                    Button(
+                        onClick = {
+                            error = updateServer(input)
+                            if (error == null) settingsOpen = false
+                        },
+                        shape = FiveHomeControlShape
+                    ) { Text("연결") }
                 },
                 dismissButton = {
-                    TextButton(onClick = {
-                        error = updateServer(null)
-                        if (error == null) settingsOpen = false
-                    }) { Text("기본값으로") }
+                    OutlinedButton(
+                        onClick = {
+                            error = updateServer(null)
+                            if (error == null) settingsOpen = false
+                        },
+                        shape = FiveHomeControlShape,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = MaterialTheme.colorScheme.onSurface
+                        )
+                    ) { Text("기본값으로") }
                 }
             )
         }
